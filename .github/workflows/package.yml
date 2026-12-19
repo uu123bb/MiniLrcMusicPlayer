@@ -308,7 +308,7 @@ jobs:
             args+=(--draft)
           fi
 
-          url="$(gh release create "${args[@]}")"
+          url="$(gh "${args[@]}")"
           echo "Release 已创建：$url"
           {
             echo ""
