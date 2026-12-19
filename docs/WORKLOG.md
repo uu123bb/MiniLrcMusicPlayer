@@ -145,6 +145,8 @@
 | 在 PowerShell 中调用 `[System.IO.Compression.ZipFile]::CreateFromDirectory` 依赖程序集加载 | pwsh 7 默认未加载 `System.IO.Compression.ZipFile` 类型 | 改用内置 `Compress-Archive -CompressionLevel Optimal` |
 | 本地模拟中 `git tag` 报 “Terminal is dumb, but EDITOR unset” | 本机 git 配置了签名 / 附注标签，轻量 tag 不传消息触发编辑器 | 模拟测试改用 `-c tag.gpgSign=false -c tag.forceSignAnnotated=false tag -m ...` 创建临时附注标签，用完删除 |
 | 首次发版 / 仅打包时说明文案不当 | 初版固定写「更早版本的提交见上一版本的 Release」 | 按 `META_RELEASE` 与是否存在 `prev_tag` 条件生成措辞与标题（dev 包显示 `v<版本>-dev.<短提交>`） |
+| `gh release create` 报 `no matches found for \`create\`` | `args` 数组里已含子命令 `release create`，调用处又写了 `gh release create "${args[@]}"`，实际参数变成 `gh release create release create v...`，`gh` 把多余的 `create` 当作待上传文件通配符 | 改为 `gh "${args[@]}"`，并用桩函数本地干跑验证 3 种 flag 组合的参数顺序正确 |
+| `SHA256SUMS.txt` 用 `sha256sum -c` 校验报 FAILED | PowerShell `Out-File` 写入 CRLF，`sha256sum` 把 `\r` 算进文件名 | 改用 `[IO.File]::WriteAllText` + `UTF8Encoding(false)` 写单行 LF；CI 产物实测 `od -c` 行尾为 `\n` |
 
 ### 验证记录
 
@@ -152,10 +154,15 @@
 - 从 workflow 中提取 bash 步骤做本地模拟：
   - 版本解析：` v1.1.0 ` + `release=true` → tag `v1.1.0`、包名 `MiniLrcMusicPlayer-v1.1.0-win-x64.zip`；空版本 + `release=false` → dev 包名；空版本 + `release=true` → 报错退出；`v1.2` → 格式错误退出；
   - 说明生成：有 `v1.0.0` 标签时列出 `v1.0.0..HEAD` 的 1 个提交；无标签首次发版列出全部 2 个提交；仅打包时标题/标签措辞正确；`$GITHUB_OUTPUT` 的 `file` 输出正常。
-- GitHub 实跑（push 后 `gh workflow run`）：
-  - 第一次仅打包（不勾选 release → 见下方「实跑结果」补充）；
-  - 第二次以 `v0.0.0-test` 勾选 `release + draft + prerelease` 验证发版路径，创建草稿 Release 后删除草稿并确认无标签残留。
+- GitHub 实跑（push 后 `gh workflow run package.yml`）：
+  - **仅打包**（`release=false`，版本留空）：run [50448021418](https://github.com/uu123bb/MiniLrcMusicPlayer/actions/runs/50448021418)（提交 `80c4b3a`）1m16s 成功，10 个步骤中「创建 GitHub Release（可选）」为 skipped；无 Release、无 tag。Artifact `MiniLrcMusicPlayer-1.0.0-dev.80c4b3a-win-x64`（93,888,346 字节）；下载解压得到 `MiniLrcMusicPlayer-1.0.0-dev.80c4b3a-win-x64.zip`（94,299,293 字节，SHA-256 `18baaa66…`，271 个条目），包含 exe、Core/WPF 程序集、4 个 Noto Sans OTF、`README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、`docs/WORKLOG.md`、`release-notes.md`；包内说明为「本次构建包含的提交」并列出当时的 3 个提交。
+  - **发版草稿测试**（`version=v0.0.0-test`、`release=true`、`prerelease=true`、`draft=true`）：
+    - 第一次 run [50448791617](https://github.com/uu123bb/MiniLrcMusicPlayer/actions/runs/50448791617) 在 Release 步骤失败，错误 `no matches found for \`create\``；修复调用后重跑（提交 `4012a63`）。
+    - 第二次 run [50449057743](https://github.com/uu123bb/MiniLrcMusicPlayer/actions/runs/50449057743) 1m36s 全部通过。GitHub API 中草稿 Release：`name=MiniLrcMusicPlayer v0.0.0-test`、`tag_name=v0.0.0-test`、`target_commitish=4012a6362a20ac9038d561f6f7a04f23697249e8`、`draft=true`、`prerelease=true`，资产 2 个（`MiniLrcMusicPlayer-v0.0.0-test-win-x64.zip` 94,299,450 字节、`SHA256SUMS.txt` 109 字节且为单 LF 结尾、哈希 `5f7c741a…`）；Release 说明列出该次发版之前的全部 5 个提交（`583f749`、`5afe720`、`80c4b3a`、`03e0eed`、`4012a63`）并注明标签指向的提交；草稿状态下远程没有创建 tag（符合 GitHub 行为，Publish 时才建 tag）。
+    - 验证完成后 `gh release delete v0.0.0-test --yes` 删除草稿，确认仓库 releases 数 0、远程 tags 数 0，未留测试痕迹。
+  - 线上 run 摘要（Step Summary）由两段脚本写入：包含完整版本说明与打包产物信息（包名、大小、SHA-256、Artifact 名）。
 
-### 实跑结果
+### 后续可做
 
-（待 workflow 推送后补充：运行链接、artifact、Release 创建与删除情况。）
+- Release 说明中的提交按时间倒序列出，未按 Conventional Commits 分组；如需分类可再引入分组脚本。
+- 可再增加 winget / 便携更新器发布与 MSIX 安装包。
