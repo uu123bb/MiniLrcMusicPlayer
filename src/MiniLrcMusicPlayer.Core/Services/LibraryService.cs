@@ -76,6 +76,7 @@ public sealed class LibraryService
                     // 已在库中：仅当标签信息变化时刷新，不改变原有顺序。
                     var existing = _tracks[existingIndex];
                     track.AddedAt = existing.AddedAt;
+                    track.LyricSelection = existing.LyricSelection;
                     if (!AreEquivalent(existing, track))
                     {
                         _tracks[existingIndex] = track;
@@ -156,14 +157,17 @@ public sealed class LibraryService
         return removed;
     }
 
-    /// <summary>回写曲目信息（例如播放时由解码器补全的时长）。</summary>
+    /// <summary>
+    /// 回写曲目信息（例如播放时由解码器补全的时长、手动选择的歌词来源）。
+    /// <paramref name="updated"/> 通常是库内同一实例（调用方已就地修改字段），无法与旧值比较，因此找到后直接写回并保存。
+    /// </summary>
     public void UpdateTrack(Track updated)
     {
         bool changed = false;
         lock (_gate)
         {
             var index = _tracks.FindIndex(t => t.Id == updated.Id);
-            if (index >= 0 && !AreEquivalent(_tracks[index], updated))
+            if (index >= 0)
             {
                 _tracks[index] = updated;
                 SaveLocked();
@@ -200,7 +204,8 @@ public sealed class LibraryService
         Math.Abs(a.DurationMs - b.DurationMs) < 1 &&
         a.CoverPath == b.CoverPath &&
         a.EmbeddedLyrics == b.EmbeddedLyrics &&
-        a.EmbeddedLyricsFormat == b.EmbeddedLyricsFormat;
+        a.EmbeddedLyricsFormat == b.EmbeddedLyricsFormat &&
+        a.LyricSelection == b.LyricSelection;
 
     private static void TryDeleteFile(string? path)
     {

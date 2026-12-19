@@ -166,3 +166,59 @@
 
 - Release 说明中的提交按时间倒序列出，未按 Conventional Commits 分组；如需分类可再引入分组脚本。
 - 可再增加 winget / 便携更新器发布与 MSIX 安装包。
+
+## 9. 迭代记录：选择歌词与在线来源优先顺序（2026-12-19）
+
+### 需求
+
+- **选择歌词**：为当前曲目手动选择歌词来源或候选（自动 / 内嵌标签 / 同名文件 / 本地歌词文件 / 在线候选），并记住到曲目上。
+- **调整在线获取的优先顺序**：设置页可启用 / 停用来源，并用上移 / 下移调整在线来源的尝试顺序，调整后立即生效。
+
+### 设计
+
+**Core（Models / Lyrics）**
+
+- `Track.LyricSelection`：手动选择键，随 `library.json` 持久化：`embedded` | `file`（同名歌词文件）| `file:<路径>`（指定的本地歌词文件）| `online:<providerId>`（在线候选，载荷存本地歌词缓存）；`null` 为自动。`LyricsSelectionKey` 负责规范化 / 解析 / `MatchesSource`。
+- `LyricsOption`：选择列表的一项（Kind：Auto / Embedded / LocalFile / CustomFile / Online；Key、Title、SourceLabel、Detail、Payload、SourceKind、ProviderId、Score）。
+- `ILyricsProvider.FetchCandidatesAsync(query, maxCount, ct)`：多候选接口，带默认实现（回退 `FetchAsync` 单条，方便测试替身）。三来源实现：
+  - QQ：候选按 `id:` / `mid:` 去重取最高分；`maxCount == 1` 时逐个顺序尝试（与原行为一致）；`maxCount > 1` 时对前 `maxCount + 1` 个候选**并行**下载（每候选先 QRC 后 LRC），每个候选有 8 秒→6 秒时限，搜索阶段总预算 4 秒（多个搜索词 × 主 / 备接口），过滤纯音乐占位歌词。
+  - 酷狗：歌曲候选按 `Hash|Title|Artist` 去重，按分数取前几名逐首请求 KRC 候选并下载，过滤占位。
+  - 网易云：搜索列表按打分降序去重，逐首取 `LRC + 翻译`，过滤占位。
+- `LyricsService`：
+  - `ResolveAsync` 开头调用 `ResolveManualSelection`：`embedded` / `file` / `file:<路径>` / `online:<pid>`（读缓存，`LyricsCacheStore.TryGet(..., validate: false)`，且缓存来源必须与所选来源一致）；所选来源不可用时继续自动流程（回落）。
+  - **自动流程的缓存语义调整**：内嵌 → 同名文件之后进入「在线获取」循环，严格按 `ProviderOrder` 遍历已启用来源；当轮到缓存对应的来源时直接返回缓存（高优先来源均未命中，不重复联网）；若在线关闭或所有来源未命中，回退缓存（离线可用）。这样把来源顺序调前之后，旧的低优先缓存不会挡住新的高优先来源，同时保留离线可用。
+  - 新增选择相关 API：`GetLocalOptions`、`SearchOnlineOptionsAsync`（并行各来源、单来源 12 秒超时、按来源顺序 + 匹配分排序，每来源最多 5 条）、`CreateCustomFileOption`、`GetSelectedOnlineOption`、`SaveOnlineOption`、`ClearOnlineCache`、`DescribeDocument`（格式 · 逐字/逐行 · 行数 · 翻译 · 罗马音 · Ruby）。
+  - `LyricsCacheStore.TryGet` 增加 `validate` 参数（手动选择的在线歌词不校验标题 / 时长）；`LibraryService.UpdateTrack` 修复为：库内同一实例的就地修改（`LyricSelection`、时长回写）也要写回保存——之前因 `AreEquivalent` 对同一引用恒为真而漏存；`AreEquivalent` 增加 `LyricSelection`，`AddFiles` 刷新已有曲目标签时保留用户的 `LyricSelection`。
+
+**WPF**
+
+- 设置页「歌词」卡片：新的「在线来源与获取顺序」列表（序号、名称 + 说明、启用复选框、上移 / 下移箭头；首行上移与末行下移置灰）。`ProviderOrderItemViewModel` 包装一行；`SettingsViewModel.ProviderItems`、`MoveProvider(id, delta)`、`SetProviderEnabled`、`RebuildProviderItems`；旧的只读顺序显示与单独三个 CheckBox 移除。调整即写入 `settings.json`。
+- 正在播放页：歌词来源徽章右侧新增「选择歌词」按钮（有曲目时显示）；无歌词面板新增「选择歌词来源…」按钮；点击打开 `LyricsPickerDialog`，应用选择后 Toast 提示实际来源（手选来源不可用回落到其它来源时也会说明）；来源徽章对自定义文件显示「本地歌词文件」。
+- `LyricsPickerDialog`：本地项（自动 / 内嵌标签 / 同名文件 / 当前自定义文件）立即列出；在线候选异步搜索，状态行显示进度与结果数，右上角刷新；「选择本地歌词文件…」用 `OpenFileDialog`（`.lrc/.qrc/.krc`），解析失败时状态行提示；初始选中按保存的选择键定位（在线候选优先匹配同一 `ProviderItemId`，其次同来源第一项，缓存项不在候选中时保留为一项）。选择结果由 `Show(owner, services, track)` 返回。
+- `PlaybackService`：`ApplyLyricsSelectionAsync(option)` 更新选择（自动清除在线缓存；在线候选写入缓存）→ `_library.UpdateTrack(track)` → 重新解析并返回文档；抽取 `BeginLyricsResolution` / `ReloadLyricsAsync`；`OnSettingsChanged` 比较歌词路由快照（在线开关、`ProviderOrder`、三个来源开关），变化且有当前曲目时重新解析歌词。
+
+### 遇到的问题与处理
+
+| 问题 | 原因 | 处理 |
+| --- | --- | --- |
+| 选择在线候选后界面歌词变了，但重启后选择丢失（`LyricSelection` 仍为 null） | `LibraryService.UpdateTrack` 对库内同一 `Track` 引用比较 `AreEquivalent` 恒为真，跳过保存 | 找到曲目即写回并 `SaveLocked()`；补充回归测试 `UpdateTrack_Persists_InPlace_LyricSelection` |
+| QQ 来源列出 4 个候选耗时 15~25 秒，8 秒默认超时下候选会被整组丢弃；慢候选会拖累其它来源 | 逐候选串行下载（每个 QRC 失败再试 LRC），且搜索阶段最多 5 个查询词 × 主备接口，无总预算 | 选择列表场景并行下载前 `maxCount + 1` 个候选；每候选 6 秒时限；搜索阶段 4 秒总预算；`FetchAsync(maxCount=1)` 仍顺序尝试 |
+| 探测时 QQ 候选为 0（4 秒返回） | 当时 `client_search_cp` 返回 HTTP 500 或 ~5s 延迟，`musicu` 备用接口对中文查询返回空 | 不阻塞其它来源；对话框仍显示酷狗 / 网易云候选，QQ 可刷新重试（属第三方接口波动） |
+| 调整来源顺序后当前曲目仍显示旧来源缓存 | 自动流程中缓存无条件优先于在线获取 | 缓存改为在在线循环中轮到对应来源时才复用，在线关闭 / 全部未命中时兜底；新增 3 个测试覆盖「顺序变更替换低优先缓存」「高优先失败回退缓存」「关闭在线仍用缓存」 |
+| UI 实测中对话框内点击坐标偏移命中错误候选项 | 截图裁剪与原图存在缩放差（截图显示宽度与实际像素不同） | 按实际像素换算坐标；应用选择结果从 `library.json` / 缓存内容验证 |
+
+### 验证记录
+
+- **单元测试**：`dotnet test` 69 / 69 通过（原 40 + 新增 29：手动在线 / 同名 / 自定义文件选择与缓存重启复用、失效回落、来源不匹配回落自动并命中缓存、自动优先级不变、本地候选列表、自定义文件校验、候选搜索的来源顺序 / 启用开关 / 匹配分排序 / 纯音乐过滤 / 默认接口回退、选择键规范化与来源匹配、持久化回归）。
+- **在线候选 probe**（真实网络，`FetchCandidatesAsync(q, 4)`）：
+  - 酷狗：`夜に駆ける` / `晴天` / `アイドル` 各 4 个 KRC 候选，1.2~1.8 秒；
+  - 网易云：各 3~4 个 LRC + 翻译候选，0.35~0.5 秒；
+  - QQ：接口正常时 `夜に駆ける` 4 个 QRC 候选（带翻译）、`晴天` 4 个、`アイドル` 3 个；探测期间一度 `client_search_cp` 返回 500，此时 4 秒预算内返回 0 个且不再长时间阻塞。
+- **UI 实测**（真实曲库，测试前备份 `%LocalAppData%\MiniLrcMusicPlayer`，测完还原）：
+  - 正在播放页出现「选择歌词」按钮；对话框加载完成后显示本地「自动选择」+ 9 条在线候选（酷狗 5 + 网易云 4，按来源顺序与分数），状态「在线候选 9 个 · 按来源顺序与匹配度排序」；QQ 当时 500 无候选。
+  - 选网易云候选 → 「使用所选」→ `library.json` `LyricSelection = online:netease`，缓存 `Source=Netease / Lrc / item=1830187577`，徽章变为「歌词来源：网易云音乐 · LRC（逐行）」，界面切换为网易云歌词与翻译；重开对话框默认高亮同一候选。
+  - 「选择本地歌词文件…」→ 选取 `ui_custom.lrc`（放在文件对话框当前目录）后列表顶部出现并选中「本地歌词文件：ui_custom.lrc · LRC · 逐行 · 2 行」；应用后 `LyricSelection = file:C:\Users\Purple\Documents\Euro Truck Simulator 2\music\ui_custom.lrc`，界面显示自定义歌词两行，徽章「本地歌词文件 · LRC（逐行）」；重开默认选中该自定义项。
+  - 选「自动选择」→ `LyricSelection` 置 null、清除在线缓存后重新按顺序获取（酷狗 KRC 逐字，与初始一致）。
+  - 设置页新列表显示 1 QQ 音乐 / 2 酷狗音乐 / 3 网易云音乐；点网易云「上移」→ `settings.json ProviderOrder = ["qqmusic","netease","kugou"]`、界面行序实时更新、当前曲目重新解析后缓存由酷狗变为网易云（Netease LRC）；点「下移」→ 恢复 `["qqmusic","kugou","netease"]`、缓存回到酷狗 KRC。
+  - 测试完成已还原 AppData 备份并删除临时歌词文件 / 测试目录，用户曲库与设置恢复原样。
+- **GitHub Actions**：推送后手动触发一次仅打包 workflow 验证 Release 构建、69 个测试与打包产物（见提交后的运行记录）。

@@ -26,6 +26,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
     private readonly PlaybackQueue _queue = new();
     private readonly DispatcherTimer _timer;
     private readonly object _snapshotGate = new();
+    private string _lyricsRouting = string.Empty;
 
     private Track? _currentTrack;
     private LyricsState _lyricsState = LyricsState.None;
@@ -69,6 +70,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         _volume = Math.Clamp(settings.Settings.Volume, 0, 100);
         _audio.Volume = _volume;
         _queue.SetMode(_mode, _stats.GetWeight);
+        _lyricsRouting = BuildLyricsRouting(settings.Settings.Lyrics);
 
         _reporter = new ClassLinkReporter();
         _reporter.SetSnapshotProvider(GetPlaybackSnapshot);
@@ -128,8 +130,12 @@ public sealed class PlaybackService : ObservableObject, IDisposable
                 return "暂无歌词";
             }
 
+            var sourceName = doc.Source == LyricsSourceKind.LocalFile &&
+                             LyricsSelectionKey.TryGetCustomFile(_currentTrack.LyricSelection, out _)
+                ? "本地歌词文件"
+                : doc.SourceDisplayName;
             var kind = doc.SyncMode == LyricsSyncMode.Word ? "逐字" : "逐行";
-            return $"歌词来源：{doc.SourceDisplayName} · {doc.Format.ShortName()}（{kind}）";
+            return $"歌词来源：{sourceName} · {doc.Format.ShortName()}（{kind}）";
         }
     }
 
@@ -447,13 +453,8 @@ public sealed class PlaybackService : ObservableObject, IDisposable
             _stats.RecordPlay(track.Id);
         }
 
-        // 歌词：先进入 loading，再异步解析（内嵌标签 → 同名文件 → 缓存 → 在线）
-        _lyricsCts?.Cancel();
-        _lyricsCts?.Dispose();
-        _lyricsCts = new CancellationTokenSource();
-        var version = ++_lyricsRequestVersion;
-        SetLyrics(new LyricsState(true, null));
-        _reporter.UpdateLyrics(ClassLinkPayloadBuilder.BuildLyrics(null, true, ++_lyricsRevisionForClassLink));
+        // 歌词：先进入 loading，再异步解析（手动选择优先 → 内嵌标签 → 同名文件 → 缓存 → 在线）
+        _ = BeginLyricsResolution(track);
 
         // ClassLink 当前曲目 + 封面
         var (coverBytes, coverMime) = CoverLoader.ReadBytes(track.CoverPath);
@@ -462,13 +463,23 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         _settings.Update(s => s.LastTrackId = track.Id);
 
         _audio.Open(track.FilePath, autoPlay);
-        _ = ResolveLyricsAsync(track, version, _lyricsCts.Token);
 
         UpdateSnapshot();
         TrackChanged?.Invoke();
     }
 
-    private async Task ResolveLyricsAsync(Track track, int version, CancellationToken cancellationToken)
+    private Task<LyricsDocument?> BeginLyricsResolution(Track track)
+    {
+        _lyricsCts?.Cancel();
+        _lyricsCts?.Dispose();
+        _lyricsCts = new CancellationTokenSource();
+        var version = ++_lyricsRequestVersion;
+        SetLyrics(new LyricsState(true, null));
+        _reporter.UpdateLyrics(ClassLinkPayloadBuilder.BuildLyrics(null, true, ++_lyricsRevisionForClassLink));
+        return ResolveLyricsAsync(track, version, _lyricsCts.Token);
+    }
+
+    private async Task<LyricsDocument?> ResolveLyricsAsync(Track track, int version, CancellationToken cancellationToken)
     {
         LyricsDocument? document = null;
         try
@@ -478,7 +489,7 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            return;
+            return null;
         }
         catch (Exception ex)
         {
@@ -487,11 +498,50 @@ public sealed class PlaybackService : ObservableObject, IDisposable
 
         if (cancellationToken.IsCancellationRequested || version != _lyricsRequestVersion)
         {
-            return;
+            return null;
         }
 
         SetLyrics(document != null ? new LyricsState(false, document) : LyricsState.None);
         _reporter.UpdateLyrics(ClassLinkPayloadBuilder.BuildLyrics(document, false, ++_lyricsRevisionForClassLink));
+        return document;
+    }
+
+    /// <summary>重新解析当前曲目的歌词（不改播放状态）；用于手动选择歌词与在线来源顺序变化。</summary>
+    public Task<LyricsDocument?> ReloadLyricsAsync()
+    {
+        var track = _currentTrack;
+        return track == null ? Task.FromResult<LyricsDocument?>(null) : BeginLyricsResolution(track);
+    }
+
+    /// <summary>
+    /// 应用手动歌词选择（自动 / 内嵌标签 / 同名或指定本地文件 / 在线候选）：更新曲目选择并持久化，
+    /// 选择的在线候选写入本地歌词缓存；自动选择会清除该曲目的在线缓存；随后立即重新解析并返回新文档。
+    /// </summary>
+    public async Task<LyricsDocument?> ApplyLyricsSelectionAsync(LyricsOption option)
+    {
+        var track = _currentTrack;
+        if (track == null)
+        {
+            return null;
+        }
+
+        if (option.Kind == LyricsOptionKind.Auto)
+        {
+            _lyrics.ClearOnlineCache(track);
+            track.LyricSelection = null;
+        }
+        else
+        {
+            if (option.Kind == LyricsOptionKind.Online && option.Payload != null)
+            {
+                _lyrics.SaveOnlineOption(track, option);
+            }
+
+            track.LyricSelection = LyricsSelectionKey.Normalize(option.Key);
+        }
+
+        _library.UpdateTrack(track);
+        return await ReloadLyricsAsync();
     }
 
     private void SetLyrics(LyricsState state)
@@ -702,6 +752,15 @@ public sealed class PlaybackService : ObservableObject, IDisposable
         ApplyClassLinkSettings();
         _reporter.SetLyricOffset(settings.LyricOffsetMs);
 
+        // 在线歌词开关 / 来源顺序 / 各来源启用状态变化后，重新解析当前曲目的歌词（手动选择的曲目仍优先使用手选来源）。
+        var routing = BuildLyricsRouting(settings.Lyrics);
+        var routingChanged = routing != _lyricsRouting;
+        _lyricsRouting = routing;
+        if (routingChanged && _currentTrack != null)
+        {
+            _ = ReloadLyricsAsync();
+        }
+
         if (Math.Abs(_volume - settings.Volume) > 0.01)
         {
             _volume = Math.Clamp(settings.Volume, 0, 100);
@@ -721,6 +780,14 @@ public sealed class PlaybackService : ObservableObject, IDisposable
 
         SettingsApplied?.Invoke();
     }
+
+    private static string BuildLyricsRouting(LyricsSettings lyrics) => string.Join(
+        "|",
+        lyrics.OnlineEnabled,
+        string.Join(",", lyrics.ProviderOrder ?? []),
+        lyrics.QqMusicEnabled,
+        lyrics.KugouEnabled,
+        lyrics.NeteaseEnabled);
 
     private void ApplyClassLinkSettings()
     {

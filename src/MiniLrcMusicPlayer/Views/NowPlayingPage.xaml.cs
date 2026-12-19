@@ -2,17 +2,20 @@ using System.Windows;
 using System.Windows.Controls;
 using MiniLrcMusicPlayer.Core.Models;
 using MiniLrcMusicPlayer.Core.Services;
+using MiniLrcMusicPlayer.Core.Services.Lyrics;
 using MiniLrcMusicPlayer.Services;
 
 namespace MiniLrcMusicPlayer.Views;
 
 public partial class NowPlayingPage : UserControl
 {
+    private readonly AppServices _services;
     private readonly PlaybackService _playback;
     private readonly SettingsService _settings;
 
     public NowPlayingPage(AppServices services)
     {
+        _services = services;
         _playback = services.Playback;
         _settings = services.Settings;
         InitializeComponent();
@@ -61,9 +64,11 @@ public partial class NowPlayingPage : UserControl
             CoverBrush.ImageSource = null;
             BackdropImage.Source = null;
             BackdropImage.Visibility = Visibility.Collapsed;
+            ChooseLyricsButton.Visibility = Visibility.Collapsed;
             return;
         }
 
+        ChooseLyricsButton.Visibility = Visibility.Visible;
         TitleText.Visibility = Visibility.Visible;
         ArtistText.Visibility = Visibility.Visible;
         AlbumText.Visibility = Visibility.Visible;
@@ -109,6 +114,52 @@ public partial class NowPlayingPage : UserControl
         if (_playback.HasLyrics)
         {
             Lyrics.UpdatePosition(_playback.Position, _settings.Settings.LyricOffsetMs);
+        }
+    }
+
+    private async void ChooseLyrics_Click(object sender, RoutedEventArgs e)
+    {
+        var track = _playback.CurrentTrack;
+        var owner = Window.GetWindow(this);
+        if (track == null || owner == null)
+        {
+            return;
+        }
+
+        var option = LyricsPickerDialog.Show(owner, _services, track);
+        if (option == null)
+        {
+            return;
+        }
+
+        var trackId = track.Id;
+        var document = await _playback.ApplyLyricsSelectionAsync(option);
+        if (_playback.CurrentTrack?.Id != trackId)
+        {
+            return;
+        }
+
+        if (option.Kind == LyricsOptionKind.Auto)
+        {
+            _services.Main.Notify(document == null ? "已恢复自动选择歌词（未找到歌词）" : "已恢复自动选择歌词");
+            return;
+        }
+
+        if (document == null)
+        {
+            _services.Main.Notify($"已选择「{option.SourceLabel}」，但未能获取到歌词");
+            return;
+        }
+
+        var description = LyricsService.DescribeDocument(document);
+        var sourceName = option.Kind == LyricsOptionKind.CustomFile ? "本地歌词文件" : document.SourceDisplayName;
+        if (LyricsSelectionKey.MatchesSource(track.LyricSelection, document.Source))
+        {
+            _services.Main.Notify($"已切换歌词来源：{sourceName} · {description}");
+        }
+        else
+        {
+            _services.Main.Notify($"所选歌词来源不可用，已回落到 {sourceName} · {description}");
         }
     }
 }

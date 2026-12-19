@@ -18,13 +18,26 @@ public sealed class KugouLyricsProvider : ILyricsProvider
 
     public async Task<LyricsFetchResult?> FetchAsync(LyricsQuery query, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(query.Title))
+        var candidates = await FetchCandidatesAsync(query, 1, cancellationToken).ConfigureAwait(false);
+        if (candidates.Count == 0)
         {
             return null;
         }
 
+        var first = candidates[0];
+        return new LyricsFetchResult(first.Payload, first.Score, first.Title, first.Artist);
+    }
+
+    public async Task<IReadOnlyList<LyricsCandidate>> FetchCandidatesAsync(LyricsQuery query, int maxCount, CancellationToken cancellationToken)
+    {
+        var results = new List<LyricsCandidate>();
+        if (maxCount <= 0 || string.IsNullOrWhiteSpace(query.Title))
+        {
+            return results;
+        }
+
         var minimum = LyricsCandidateScorer.MinimumScore(query.Duration);
-        var candidates = new List<(KugouSong Song, int Score)>();
+        var candidates = new Dictionary<string, (KugouSong Song, int Score)>(StringComparer.Ordinal);
 
         foreach (var searchQuery in LyricsTextUtil.BuildSearchQueries(query.Title, query.Artist, query.Album))
         {
@@ -32,29 +45,39 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             var songs = await SearchSongsAsync(searchQuery, cancellationToken).ConfigureAwait(false);
             foreach (var song in songs)
             {
+                var key = $"{song.Hash}|{song.Title}|{song.Artist}";
                 var score = LyricsCandidateScorer.Score(
                     query.Title, query.Artist, query.Album, query.Duration,
                     song.Title, song.Artist, song.Album, song.Duration,
                     sourceBonus: string.IsNullOrWhiteSpace(song.Hash) ? 0 : 5);
-                candidates.Add((song, score));
+                if (!candidates.TryGetValue(key, out var existing) || score > existing.Score)
+                {
+                    candidates[key] = (song, score);
+                }
             }
 
-            if (candidates.Any(candidate => candidate.Score >= minimum))
+            if (candidates.Values.Any(candidate => candidate.Score >= minimum))
             {
                 break;
             }
         }
 
-        foreach (var (song, score) in candidates.OrderByDescending(c => c.Score).Take(3))
+        var attempts = 0;
+        var maxAttempts = Math.Max(maxCount * 2, 3);
+        foreach (var (song, score) in candidates.Values.OrderByDescending(c => c.Score))
         {
+            if (results.Count >= maxCount || attempts >= maxAttempts)
+            {
+                break;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
+            attempts++;
+
+            LyricsPayload? payload = null;
             try
             {
-                var payload = await FetchKrcAsync(song, query, cancellationToken).ConfigureAwait(false);
-                if (payload != null)
-                {
-                    return new LyricsFetchResult(payload, score, song.Title, song.Artist);
-                }
+                payload = await FetchKrcAsync(song, query, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -62,11 +85,24 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             }
             catch
             {
-                // 单个候选失败则尝试下一个
+                payload = null;
             }
+
+            if (payload == null)
+            {
+                continue;
+            }
+
+            var document = LyricsDocumentBuilder.Build(payload, LyricsSourceKind.Kugou, query.Duration);
+            if (document == null || LyricsService.IsInstrumentalPlaceholder(document))
+            {
+                continue;
+            }
+
+            results.Add(new LyricsCandidate(Id, song.Title, song.Artist, song.Album, song.Duration, score, payload));
         }
 
-        return null;
+        return results;
     }
 
     private static async Task<IReadOnlyList<KugouSong>> SearchSongsAsync(string query, CancellationToken cancellationToken)

@@ -24,7 +24,11 @@ public sealed class LyricsCacheStore
         public DateTimeOffset SavedAt { get; set; } = DateTimeOffset.Now;
     }
 
-    public LyricsPayload? TryGet(Track track, out LyricsSourceKind source)
+    /// <summary>
+    /// 读取曲目的在线歌词缓存。<paramref name="validate"/> 为 true（自动流程）时校验标题与时长；
+    /// 为 false（手动选择的在线歌词）时只校验文件存在与格式，直接使用保存的选中候选。
+    /// </summary>
+    public LyricsPayload? TryGet(Track track, out LyricsSourceKind source, bool validate = true)
     {
         source = default;
         var path = GetPath(track.Id);
@@ -39,18 +43,21 @@ public sealed class LyricsCacheStore
             return null;
         }
 
-        // 标题/歌手变化或时长明显不符（文件被替换）时视为失效缓存。
-        if (!string.Equals(
-                LyricsTextUtil.NormalizeComparable(entry.Title),
-                LyricsTextUtil.NormalizeComparable(track.DisplayTitle),
-                StringComparison.OrdinalIgnoreCase))
+        if (validate)
         {
-            return null;
-        }
+            // 标题/歌手变化或时长明显不符（文件被替换）时视为失效缓存。
+            if (!string.Equals(
+                    LyricsTextUtil.NormalizeComparable(entry.Title),
+                    LyricsTextUtil.NormalizeComparable(track.DisplayTitle),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
 
-        if (entry.DurationMs > 0 && track.DurationMs > 0 && Math.Abs(entry.DurationMs - track.DurationMs) > 5000)
-        {
-            return null;
+            if (entry.DurationMs > 0 && track.DurationMs > 0 && Math.Abs(entry.DurationMs - track.DurationMs) > 5000)
+            {
+                return null;
+            }
         }
 
         if (entry.Format is not (LyricsFormat.Lrc or LyricsFormat.Qrc or LyricsFormat.Krc))

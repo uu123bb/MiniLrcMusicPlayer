@@ -22,71 +22,176 @@ public sealed partial class QqMusicLyricsProvider : ILyricsProvider
 
     public async Task<LyricsFetchResult?> FetchAsync(LyricsQuery query, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(query.Title))
+        var candidates = await FetchCandidatesAsync(query, 1, cancellationToken).ConfigureAwait(false);
+        if (candidates.Count == 0)
         {
             return null;
         }
 
+        var first = candidates[0];
+        return new LyricsFetchResult(first.Payload, first.Score, first.Title, first.Artist);
+    }
+
+    public async Task<IReadOnlyList<LyricsCandidate>> FetchCandidatesAsync(LyricsQuery query, int maxCount, CancellationToken cancellationToken)
+    {
+        var results = new List<LyricsCandidate>();
+        if (string.IsNullOrWhiteSpace(query.Title) || maxCount <= 0)
+        {
+            return results;
+        }
+
         var minimum = LyricsCandidateScorer.MinimumScore(query.Duration);
-        var candidates = new List<QqSong>();
+        var candidates = new Dictionary<string, QqSong>(StringComparer.Ordinal);
+        var searchDeadline = DateTime.UtcNow + SearchBudget;
 
         foreach (var searchQuery in LyricsTextUtil.BuildSearchQueries(query.Title, query.Artist, query.Album))
         {
+            var remaining = searchDeadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
+                break;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
-            var songs = await SearchSongsAsync(searchQuery, cancellationToken).ConfigureAwait(false);
+            IReadOnlyList<QqSong> songs;
+            using (var searchCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                searchCts.CancelAfter(remaining);
+                try
+                {
+                    songs = await SearchSongsAsync(searchQuery, searchCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    break; // 搜索预算用完：使用已收集的候选（可能为空）
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    songs = [];
+                }
+            }
+
             foreach (var song in songs)
             {
+                var key = song.Id.Length > 0 ? "id:" + song.Id : song.Mid.Length > 0 ? "mid:" + song.Mid : string.Empty;
+                if (key.Length == 0)
+                {
+                    continue;
+                }
+
                 var score = LyricsCandidateScorer.Score(
                     query.Title, query.Artist, query.Album, query.Duration,
                     song.Title, song.Artist, song.Album, song.Duration);
-                candidates.Add(song with { Score = score });
+                if (!candidates.TryGetValue(key, out var existing) || score > existing.Score)
+                {
+                    candidates[key] = song with { Score = score };
+                }
             }
 
-            if (candidates.Any(candidate => candidate.Score >= minimum))
+            if (candidates.Values.Any(candidate => candidate.Score >= minimum))
             {
                 break;
             }
         }
 
-        foreach (var candidate in candidates.OrderByDescending(c => c.Score).Take(4))
+        var ordered = candidates.Values.OrderByDescending(c => c.Score).ToList();
+        if (ordered.Count == 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            LyricsPayload? payload = null;
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(candidate.Id))
-                {
-                    payload = await FetchQrcAsync(candidate.Id, cancellationToken).ConfigureAwait(false);
-                }
-
-                if (payload == null && !string.IsNullOrWhiteSpace(candidate.Mid))
-                {
-                    payload = await FetchLrcAsync(candidate.Mid, cancellationToken).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
-            {
-                payload = null;
-            }
-
-            if (payload == null)
-            {
-                continue;
-            }
-
-            return new LyricsFetchResult(
-                payload with { ProviderItemId = candidate.Id.Length > 0 ? candidate.Id : candidate.Mid },
-                candidate.Score,
-                candidate.Title,
-                candidate.Artist);
+            return results;
         }
 
-        return null;
+        if (maxCount == 1)
+        {
+            // 自动解析只要最佳一条：按分数逐个尝试，成功即止（与单候选流程一致，避免多余请求）。
+            var attempts = 0;
+            foreach (var candidate in ordered)
+            {
+                if (attempts >= 4)
+                {
+                    break;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                attempts++;
+                var fetched = await TryFetchCandidateAsync(candidate, query.Duration, cancellationToken).ConfigureAwait(false);
+                if (fetched != null)
+                {
+                    results.Add(fetched);
+                    break;
+                }
+            }
+
+            return results;
+        }
+
+        // 选择歌词列表：并行下载前几个候选，避免逐个串行等待导致超时。
+        var batch = ordered.Take(maxCount + 1).ToList();
+        cancellationToken.ThrowIfCancellationRequested();
+        var fetchedItems = await Task.WhenAll(
+            batch.Select(candidate => TryFetchCandidateAsync(candidate, query.Duration, cancellationToken))).ConfigureAwait(false);
+        foreach (var item in fetchedItems)
+        {
+            if (item != null && results.Count < maxCount)
+            {
+                results.Add(item);
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>单个候选的歌词下载时限：慢候选直接丢弃，不拖累整批候选与其他来源。</summary>
+    private static readonly TimeSpan CandidateFetchTimeout = TimeSpan.FromSeconds(6);
+
+    /// <summary>搜索阶段（多个查询词 × 主/备搜索接口）的总时间预算，避免慢响应拖住候选列表与其它来源。</summary>
+    private static readonly TimeSpan SearchBudget = TimeSpan.FromSeconds(4);
+
+    private async Task<LyricsCandidate?> TryFetchCandidateAsync(QqSong candidate, TimeSpan trackDuration, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(CandidateFetchTimeout);
+        var token = timeout.Token;
+        LyricsPayload? payload = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(candidate.Id))
+            {
+                payload = await FetchQrcAsync(candidate.Id, token).ConfigureAwait(false);
+            }
+
+            if (payload == null && !string.IsNullOrWhiteSpace(candidate.Mid))
+            {
+                payload = await FetchLrcAsync(candidate.Mid, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // 单个候选超时或请求失败：仅丢弃该候选。
+            payload = null;
+        }
+
+        if (payload == null)
+        {
+            return null;
+        }
+
+        var itemId = candidate.Id.Length > 0 ? candidate.Id : candidate.Mid;
+        var finalPayload = payload with { ProviderItemId = itemId };
+        var document = LyricsDocumentBuilder.Build(finalPayload, LyricsSourceKind.QqMusic, trackDuration);
+        if (document == null || LyricsService.IsInstrumentalPlaceholder(document))
+        {
+            return null;
+        }
+
+        return new LyricsCandidate(Id, candidate.Title, candidate.Artist, candidate.Album, candidate.Duration, candidate.Score, finalPayload);
     }
 
     // ----------------------------------------------------------------- 搜索

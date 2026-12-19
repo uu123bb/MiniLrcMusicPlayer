@@ -12,59 +12,99 @@ public sealed class NeteaseLyricsProvider : ILyricsProvider
     public string Id => "netease";
     public string DisplayName => "网易云音乐";
 
+    private sealed record NeteaseSong(string Id, string Title, string Artist, string Album, TimeSpan Duration, int Score);
+
     public async Task<LyricsFetchResult?> FetchAsync(LyricsQuery query, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(query.Title))
+        var candidates = await FetchCandidatesAsync(query, 1, cancellationToken).ConfigureAwait(false);
+        if (candidates.Count == 0)
         {
             return null;
         }
 
+        var first = candidates[0];
+        return new LyricsFetchResult(first.Payload, first.Score, first.Title, first.Artist);
+    }
+
+    public async Task<IReadOnlyList<LyricsCandidate>> FetchCandidatesAsync(LyricsQuery query, int maxCount, CancellationToken cancellationToken)
+    {
+        var results = new List<LyricsCandidate>();
+        if (string.IsNullOrWhiteSpace(query.Title) || maxCount <= 0)
+        {
+            return results;
+        }
+
         var minimum = LyricsCandidateScorer.MinimumScore(query.Duration);
-        (string Id, string Title, string Artist, string Album, TimeSpan Duration, int Score)? best = null;
+        var candidates = new Dictionary<string, NeteaseSong>(StringComparer.Ordinal);
 
         foreach (var searchQuery in LyricsTextUtil.BuildSearchQueries(query.Title, query.Artist, query.Album))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var candidate = await SearchAsync(searchQuery, query, cancellationToken).ConfigureAwait(false);
-            if (candidate == null)
+            var songs = await SearchSongsAsync(searchQuery, query, cancellationToken).ConfigureAwait(false);
+            foreach (var song in songs)
             {
-                continue;
+                if (!candidates.TryGetValue(song.Id, out var existing) || song.Score > existing.Score)
+                {
+                    candidates[song.Id] = song;
+                }
             }
 
-            if (best == null || candidate.Value.Score > best.Value.Score)
-            {
-                best = candidate;
-            }
-
-            if (best.Value.Score >= minimum)
+            if (candidates.Values.Any(candidate => candidate.Score >= minimum))
             {
                 break;
             }
         }
 
-        if (best == null)
+        var attempts = 0;
+        var maxAttempts = Math.Max(maxCount * 2, 4);
+        foreach (var song in candidates.Values.OrderByDescending(c => c.Score))
         {
-            return null;
+            if (results.Count >= maxCount || attempts >= maxAttempts)
+            {
+                break;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            attempts++;
+
+            LyricsPayload? payload = null;
+            try
+            {
+                payload = await FetchLyricsAsync(song.Id, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                payload = null;
+            }
+
+            if (payload == null)
+            {
+                continue;
+            }
+
+            var finalPayload = payload with { ProviderItemId = song.Id };
+            var document = LyricsDocumentBuilder.Build(finalPayload, LyricsSourceKind.Netease, query.Duration);
+            if (document == null || LyricsService.IsInstrumentalPlaceholder(document))
+            {
+                continue;
+            }
+
+            results.Add(new LyricsCandidate(Id, song.Title, song.Artist, song.Album, song.Duration, song.Score, finalPayload));
         }
 
-        var payload = await FetchLyricsAsync(best.Value.Id, cancellationToken).ConfigureAwait(false);
-        if (payload == null)
-        {
-            return null;
-        }
-
-        return new LyricsFetchResult(
-            payload with { ProviderItemId = best.Value.Id },
-            best.Value.Score,
-            best.Value.Title,
-            best.Value.Artist);
+        return results;
     }
 
-    private static async Task<(string Id, string Title, string Artist, string Album, TimeSpan Duration, int Score)?> SearchAsync(
+    private static async Task<IReadOnlyList<NeteaseSong>> SearchSongsAsync(
         string searchQuery,
         LyricsQuery query,
         CancellationToken cancellationToken)
     {
+        var songs = new List<NeteaseSong>();
         var url = $"https://music.163.com/api/search/get/web?s={Uri.EscapeDataString(searchQuery)}&type=1&limit=10&offset=0";
         using var request = LyricsHttp.CreateRequest(HttpMethod.Get, url, "https://music.163.com/");
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
@@ -73,14 +113,13 @@ public sealed class NeteaseLyricsProvider : ILyricsProvider
             document.RootElement.ValueKind != JsonValueKind.Object ||
             !document.RootElement.TryGetProperty("result", out var result) ||
             result.ValueKind != JsonValueKind.Object ||
-            !result.TryGetProperty("songs", out var songs) ||
-            songs.ValueKind != JsonValueKind.Array)
+            !result.TryGetProperty("songs", out var songNodes) ||
+            songNodes.ValueKind != JsonValueKind.Array)
         {
-            return null;
+            return songs;
         }
 
-        (string Id, string Title, string Artist, string Album, TimeSpan Duration, int Score)? best = null;
-        foreach (var song in songs.EnumerateArray())
+        foreach (var song in songNodes.EnumerateArray())
         {
             if (song.ValueKind != JsonValueKind.Object)
             {
@@ -101,14 +140,10 @@ public sealed class NeteaseLyricsProvider : ILyricsProvider
             var score = LyricsCandidateScorer.Score(
                 query.Title, query.Artist, query.Album, query.Duration,
                 title, artist, album, duration, aliases);
-
-            if (best == null || score > best.Value.Score)
-            {
-                best = (id, title, artist, album, duration, score);
-            }
+            songs.Add(new NeteaseSong(id, title, artist, album, duration, score));
         }
 
-        return best;
+        return songs;
     }
 
     private static async Task<LyricsPayload?> FetchLyricsAsync(string id, CancellationToken cancellationToken)

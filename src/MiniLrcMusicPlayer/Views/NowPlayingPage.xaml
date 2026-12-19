@@ -45,11 +45,21 @@
                 <TextBlock x:Name="AlbumText" FontSize="13" Margin="0,4,10,0" TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
 
-                <Border x:Name="LyricsBadge" CornerRadius="11" Background="{DynamicResource SubtleFillColorSecondaryBrush}" Padding="10,5"
-                        HorizontalAlignment="Left" Margin="0,18,0,0">
-                    <TextBlock x:Name="LyricsBadgeText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               Text="暂无播放" />
-                </Border>
+                <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
+                    <Border x:Name="LyricsBadge" CornerRadius="11" Background="{DynamicResource SubtleFillColorSecondaryBrush}" Padding="10,5"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="LyricsBadgeText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="暂无播放" />
+                    </Border>
+                    <Button x:Name="ChooseLyricsButton" Style="{StaticResource IconButtonStyle}" Padding="9,5" Margin="8,0,0,0"
+                            VerticalAlignment="Center" Click="ChooseLyrics_Click" Visibility="Collapsed"
+                            ToolTip="手动选择当前曲目的歌词来源或本地歌词文件">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="TextBulletListSquare24" FontSize="14" Margin="0,0,5,0" />
+                            <TextBlock Text="选择歌词" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
             </StackPanel>
 
             <!-- 右：歌词 / 空状态 -->
@@ -74,6 +84,7 @@
                     <TextBlock Text="已依次尝试：音频内嵌标签 → 同名 LRC 文件 → 在线歌词来源"
                                FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    <ui:Button Content="选择歌词来源…" Click="ChooseLyrics_Click" Margin="0,16,0,0" HorizontalAlignment="Center" />
                 </StackPanel>
 
                 <StackPanel x:Name="LoadingPanel" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">

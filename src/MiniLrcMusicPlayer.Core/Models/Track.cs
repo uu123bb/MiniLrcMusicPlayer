@@ -23,6 +23,12 @@ public sealed class Track
     /// <summary>内嵌歌词格式：lrc / qrc / krc。为空时按 lrc 处理。</summary>
     public string? EmbeddedLyricsFormat { get; set; }
 
+    /// <summary>
+    /// 手动选择的歌词来源（null 或为空 = 自动优先级）。格式见 <see cref="LyricsSelectionKey"/>：
+    /// embedded / file / file:&lt;路径&gt; / online:&lt;providerId&gt;。
+    /// </summary>
+    public string? LyricSelection { get; set; }
+
     public DateTimeOffset AddedAt { get; set; } = DateTimeOffset.Now;
 
     [JsonIgnore]

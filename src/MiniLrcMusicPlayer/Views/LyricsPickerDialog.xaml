@@ -1,0 +1,83 @@
+<ui:FluentWindow x:Class="MiniLrcMusicPlayer.Views.LyricsPickerDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="选择歌词"
+                 Width="600"
+                 Height="640"
+                 MinWidth="520"
+                 MinHeight="480"
+                 WindowStartupLocation="CenterOwner"
+                 WindowBackdropType="Mica"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowCornerPreference="Round"
+                 ShowInTaskbar="False"
+                 FontFamily="{DynamicResource NotoSansSC}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar x:Name="Bar" Grid.Row="0" Title="选择歌词" ShowMinimize="False" ShowMaximize="False" ShowClose="False" />
+
+        <StackPanel Grid.Row="1" Margin="24,4,24,10">
+            <TextBlock x:Name="TrackTitleText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="TrackArtistText" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Style="{StaticResource SecondaryTextStyle}"
+                       Text="选择该曲目使用的歌词来源，选择会记住到曲目上，下次播放继续生效。在线候选按设置中的来源顺序搜索并缓存到本地，可离线使用。" />
+        </StackPanel>
+
+        <ListBox x:Name="OptionList" Grid.Row="2" Margin="16,0,16,0" Style="{StaticResource TrackListBoxStyle}"
+                 SelectionMode="Single" Background="Transparent" BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                 SelectionChanged="OptionList_SelectionChanged">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Border CornerRadius="4" Background="{DynamicResource SubtleFillColorSecondaryBrush}" Padding="6,1"
+                                    Margin="0,0,8,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SourceLabel}" FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                       MaxWidth="430" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Detail}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+
+        <Grid Grid.Row="3" Margin="24,10,24,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,36,0">
+                <ui:ProgressRing x:Name="SearchRing" IsIndeterminate="True" Width="16" Height="16" Margin="0,0,8,0"
+                                 Visibility="Collapsed" />
+                <TextBlock x:Name="StatusText" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <Button x:Name="RefreshButton" Style="{StaticResource IconButtonStyle}" Padding="7" HorizontalAlignment="Right"
+                    VerticalAlignment="Top" Click="Refresh_Click" ToolTip="重新搜索在线候选歌词">
+                <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="14" />
+            </Button>
+        </Grid>
+
+        <Grid Grid.Row="4" Margin="24,12,24,20">
+            <ui:Button Content="选择本地歌词文件…" Click="PickLocalFile_Click" HorizontalAlignment="Left" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <ui:Button Content="取消" Click="Cancel_Click" Margin="0,0,8,0" MinWidth="84" />
+                <ui:Button x:Name="ConfirmButton" Content="使用所选" Appearance="Primary" Click="Confirm_Click"
+                           MinWidth="96" IsEnabled="False" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</ui:FluentWindow>

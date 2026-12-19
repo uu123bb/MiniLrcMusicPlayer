@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Navigation;
 using MiniLrcMusicPlayer.Services;
+using MiniLrcMusicPlayer.ViewModels;
 
 namespace MiniLrcMusicPlayer.Views;
 
@@ -11,6 +13,22 @@ public partial class SettingsPage : UserControl
     {
         InitializeComponent();
         DataContext = services.Main.Settings;
+    }
+
+    private void ProviderMoveUp_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is ProviderOrderItemViewModel item)
+        {
+            item.MoveUp();
+        }
+    }
+
+    private void ProviderMoveDown_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is ProviderOrderItemViewModel item)
+        {
+            item.MoveDown();
+        }
     }
 
     private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)

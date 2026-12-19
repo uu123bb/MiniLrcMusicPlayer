@@ -14,7 +14,16 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly PlaybackService _playback;
     private bool _syncing;
 
-    public ObservableCollection<string> ProviderOrderDisplay { get; } = [];
+    public ObservableCollection<ProviderOrderItemViewModel> ProviderItems { get; } = [];
+
+    private static readonly ProviderCatalogEntry[] ProviderCatalog =
+    [
+        new("qqmusic", "QQ 音乐", "优先 QRC 逐字（翻译 / 罗马音 / Ruby），失败回退 LRC"),
+        new("kugou", "酷狗音乐", "KRC 逐字（翻译 / 罗马音 / Ruby）"),
+        new("netease", "网易云音乐", "LRC 逐行 + 翻译"),
+    ];
+
+    private sealed record ProviderCatalogEntry(string Id, string Name, string Description);
 
     public SettingsViewModel(SettingsService settings, PlaybackService playback)
     {
@@ -71,37 +80,51 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    public bool QqMusicEnabled
+    internal bool GetProviderEnabled(string id) => id switch
     {
-        get => _settings.Settings.Lyrics.QqMusicEnabled;
-        set
+        "qqmusic" => _settings.Settings.Lyrics.QqMusicEnabled,
+        "kugou" => _settings.Settings.Lyrics.KugouEnabled,
+        "netease" => _settings.Settings.Lyrics.NeteaseEnabled,
+        _ => false,
+    };
+
+    internal void SetProviderEnabled(string id, bool enabled)
+    {
+        if (_syncing || GetProviderEnabled(id) == enabled)
         {
-            if (_syncing || _settings.Settings.Lyrics.QqMusicEnabled == value) return;
-            _settings.Update(s => s.Lyrics.QqMusicEnabled = value);
-            OnPropertyChanged();
+            return;
         }
+
+        _settings.Update(s =>
+        {
+            switch (id)
+            {
+                case "qqmusic":
+                    s.Lyrics.QqMusicEnabled = enabled;
+                    break;
+                case "kugou":
+                    s.Lyrics.KugouEnabled = enabled;
+                    break;
+                case "netease":
+                    s.Lyrics.NeteaseEnabled = enabled;
+                    break;
+            }
+        });
     }
 
-    public bool KugouEnabled
+    /// <summary>上移 / 下移在线来源的优先顺序（delta = -1 / +1），立即持久化并重新解析当前曲目歌词。</summary>
+    public void MoveProvider(string id, int delta)
     {
-        get => _settings.Settings.Lyrics.KugouEnabled;
-        set
+        var order = _settings.Settings.Lyrics.ProviderOrder.ToList();
+        var index = order.IndexOf(id);
+        var target = index + delta;
+        if (index < 0 || target < 0 || target >= order.Count)
         {
-            if (_syncing || _settings.Settings.Lyrics.KugouEnabled == value) return;
-            _settings.Update(s => s.Lyrics.KugouEnabled = value);
-            OnPropertyChanged();
+            return;
         }
-    }
 
-    public bool NeteaseEnabled
-    {
-        get => _settings.Settings.Lyrics.NeteaseEnabled;
-        set
-        {
-            if (_syncing || _settings.Settings.Lyrics.NeteaseEnabled == value) return;
-            _settings.Update(s => s.Lyrics.NeteaseEnabled = value);
-            OnPropertyChanged();
-        }
+        (order[index], order[target]) = (order[target], order[index]);
+        _settings.Update(s => s.Lyrics.ProviderOrder = order);
     }
 
     public bool ShowRuby
@@ -197,29 +220,27 @@ public sealed class SettingsViewModel : ObservableObject
         try
         {
             OnPropertyChanged(string.Empty);
-            ProviderOrderDisplay.Clear();
-            var lyrics = _settings.Settings.Lyrics;
-            var names = new Dictionary<string, string>
-            {
-                ["qqmusic"] = "QQ 音乐",
-                ["kugou"] = "酷狗音乐",
-                ["netease"] = "网易云音乐",
-            };
-            var enabled = new HashSet<string>();
-            if (lyrics.QqMusicEnabled) enabled.Add("qqmusic");
-            if (lyrics.KugouEnabled) enabled.Add("kugou");
-            if (lyrics.NeteaseEnabled) enabled.Add("netease");
-            foreach (var id in lyrics.ProviderOrder.Where(enabled.Contains))
-            {
-                if (names.TryGetValue(id, out var name))
-                {
-                    ProviderOrderDisplay.Add(name);
-                }
-            }
+            RebuildProviderItems();
         }
         finally
         {
             _syncing = false;
+        }
+    }
+
+    private void RebuildProviderItems()
+    {
+        var order = _settings.Settings.Lyrics.ProviderOrder;
+        ProviderItems.Clear();
+        for (var index = 0; index < order.Count; index++)
+        {
+            var entry = ProviderCatalog.FirstOrDefault(item => item.Id == order[index]);
+            if (entry == null)
+            {
+                continue;
+            }
+
+            ProviderItems.Add(new ProviderOrderItemViewModel(this, entry.Id, entry.Name, entry.Description, index, order.Count));
         }
     }
 }
