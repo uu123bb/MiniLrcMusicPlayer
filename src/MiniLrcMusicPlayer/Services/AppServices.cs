@@ -17,6 +17,7 @@ public sealed class AppServices : IDisposable
     public LyricsService Lyrics { get; }
     public AudioPlayerService Audio { get; }
     public PlaybackService Playback { get; }
+    public UpdateService Update { get; }
     public MainViewModel Main { get; }
 
     public AppServices()
@@ -29,10 +30,15 @@ public sealed class AppServices : IDisposable
         Stats = new PlaybackStatsService(Paths);
         Lyrics = new LyricsService(Paths);
         Audio = new AudioPlayerService();
+        Update = new UpdateService(Paths);
         Playback = new PlaybackService(Settings, Library, Stats, Lyrics, Audio);
         Main = new MainViewModel(this);
         Log.Info($"服务初始化完成：音乐库 {Library.Count} 首，播放列表 {Playlists.Playlists.Count} 个");
     }
 
-    public void Dispose() => Playback.Dispose();
+    public void Dispose()
+    {
+        Update.Dispose();
+        Playback.Dispose();
+    }
 }

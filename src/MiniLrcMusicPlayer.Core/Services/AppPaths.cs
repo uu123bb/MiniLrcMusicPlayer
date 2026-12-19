@@ -11,6 +11,9 @@ public sealed class AppPaths
     public string CoversDirectory => Path.Combine(Root, "covers");
     public string PlaylistCoversDirectory => Path.Combine(Root, "playlist-covers");
     public string LyricsCacheDirectory => Path.Combine(Root, "lyrics-cache");
+    public string UpdatesDirectory => Path.Combine(Root, "updates");
+    public string UpdateDownloadsDirectory => Path.Combine(UpdatesDirectory, "downloads");
+    public string UpdateStagingDirectory => Path.Combine(UpdatesDirectory, "staging");
 
     public AppPaths(string? root = null)
     {

@@ -145,6 +145,70 @@
                 </StackPanel>
             </Border>
 
+            <!-- 软件更新 -->
+            <Border Style="{StaticResource SectionCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="软件更新" Style="{StaticResource SectionTitleStyle}" />
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" Margin="0,0,0,12" TextWrapping="Wrap"
+                               Text="检测 GitHub Latest Release，并按当前打包方式更新：单文件版下载并替换 exe；文件夹版（zip）下载压缩包并覆盖解压目录。更新完成后应用会自动退出并重新启动，音乐库、播放列表与设置不受影响。" />
+
+                    <Grid Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="启动时自动检查更新" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="启动后在后台静默检测 GitHub 最新正式版，有更新时在窗口顶部提示。" Style="{StaticResource SecondaryTextStyle}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ui:ToggleSwitch HorizontalAlignment="Right" VerticalAlignment="Center"
+                                         IsChecked="{Binding AutoCheckUpdates, Mode=TwoWay}" />
+                    </Grid>
+
+                    <TextBlock Text="{Binding Update.CurrentVersionText}" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,0,10" />
+
+                    <Border CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}" Padding="12,8">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <ui:SymbolIcon Symbol="ArrowSync24" FontSize="15" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Update.StatusText}" VerticalAlignment="Center" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" MaxWidth="700" />
+                            </StackPanel>
+                            <ProgressBar Height="4" Margin="0,8,0,0" Minimum="0" Maximum="100"
+                                         Value="{Binding Update.DownloadPercent, Mode=OneWay}"
+                                         Visibility="{Binding Update.ProgressVisible, Converter={StaticResource BoolToVis}}"
+                                         IsIndeterminate="{Binding Update.ProgressIndeterminate, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <ui:Button Content="检查更新" Click="CheckUpdate_Click" IsEnabled="{Binding Update.CanCheck}"
+                                   Padding="12,6" Margin="0,0,8,0" />
+                        <ui:Button Appearance="Primary" Click="InstallUpdate_Click" IsEnabled="{Binding Update.CanInstall}"
+                                   Visibility="{Binding Update.ShowInstallButton, Converter={StaticResource BoolToVis}}"
+                                   Padding="12,6">
+                            <StackPanel Orientation="Horizontal">
+                                <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="15" Margin="0,0,6,0" />
+                                <TextBlock Text="下载并安装更新" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </ui:Button>
+                        <ui:Button Content="查看 Release 页面" Click="OpenRelease_Click"
+                                   Visibility="{Binding Update.ShowReleaseButton, Converter={StaticResource BoolToVis}}"
+                                   Padding="12,6" Margin="8,0,0,0" />
+                    </StackPanel>
+
+                    <Expander Margin="0,12,0,0" IsExpanded="False"
+                              Visibility="{Binding Update.ShowReleaseNotes, Converter={StaticResource BoolToVis}}"
+                              Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+                        <Expander.Header>
+                            <TextBlock Text="{Binding Update.ReleaseNotesHeader}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Expander.Header>
+                        <Border CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}" Padding="10,8" Margin="0,6,0,0">
+                            <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto">
+                                <TextBlock Text="{Binding Update.ReleaseNotes}" TextWrapping="Wrap" FontSize="12" LineHeight="18"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </ScrollViewer>
+                        </Border>
+                    </Expander>
+                </StackPanel>
+            </Border>
+
             <!-- 关于 -->
             <Border Style="{StaticResource SectionCardStyle}">
                 <StackPanel>

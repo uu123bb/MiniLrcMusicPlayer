@@ -92,13 +92,15 @@ jobs:
               exit 1
             fi
             package="MiniLrcMusicPlayer-${tag}-win-x64.zip"
+            single="MiniLrcMusicPlayer-${tag}-win-x64-single.exe"
             artifact="MiniLrcMusicPlayer-${tag}-win-x64"
           else
             package="MiniLrcMusicPlayer-${semver}-dev.${short_sha}-win-x64.zip"
+            single="MiniLrcMusicPlayer-${semver}-dev.${short_sha}-win-x64-single.exe"
             artifact="MiniLrcMusicPlayer-${semver}-dev.${short_sha}-win-x64"
           fi
 
-          echo "版本：$semver，标签：${tag:-（仅打包，不发版）}，产物：$package，提交：$short_sha"
+          echo "版本：$semver，标签：${tag:-（仅打包，不发版）}，产物：$package / $single，提交：$short_sha"
           {
             echo "version=$semver"
             echo "tag=$tag"
@@ -106,6 +108,7 @@ jobs:
             echo "full_sha=$full_sha"
             echo "short_sha=$short_sha"
             echo "package=$package"
+            echo "single=$single"
             echo "artifact=$artifact"
           } >> "$GITHUB_OUTPUT"
 
@@ -115,7 +118,7 @@ jobs:
       - name: 运行单元测试
         run: dotnet test tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj -c Release --no-restore --nologo --logger "console;verbosity=minimal"
 
-      - name: 发布 win-x64 自包含程序
+      - name: 发布 win-x64 自包含程序（文件夹版）
         shell: pwsh
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
@@ -139,6 +142,41 @@ jobs:
           $sizeMb = ($files | Measure-Object Length -Sum).Sum / 1MB
           Write-Output ("发布目录：{0} 个文件，{1:N1} MB" -f $files.Count, $sizeMb)
 
+      - name: 发布 win-x64 自包含单文件程序（single.exe）
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $singleDir = Join-Path $env:RUNNER_TEMP 'publish-single'
+          if (Test-Path $singleDir) { Remove-Item $singleDir -Recurse -Force }
+
+          $ver = $env:APP_VERSION
+          dotnet publish src/MiniLrcMusicPlayer/MiniLrcMusicPlayer.csproj `
+            -c Release -r win-x64 --self-contained true `
+            "-p:Version=$ver" `
+            "-p:InformationalVersion=$ver" `
+            -p:IncludeSourceRevisionInInformationalVersion=false `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o $singleDir --nologo
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish（单文件）失败（退出码 $LASTEXITCODE）" }
+
+          $files = @(Get-ChildItem $singleDir -Recurse -File)
+          $exe = @($files | Where-Object { $_.Name -eq 'MiniLrcMusicPlayer.exe' })
+          if ($exe.Count -ne 1) { throw "单文件发布目录中未找到 MiniLrcMusicPlayer.exe（共 $($files.Count) 个文件）" }
+          if ($files.Count -ne 1) {
+            $root = (Resolve-Path $singleDir).Path
+            $names = ($files | ForEach-Object { $_.FullName.Substring($root.Length).TrimStart('\') }) -join ', '
+            throw "单文件发布目录应只包含 MiniLrcMusicPlayer.exe，实际为 $($files.Count) 个文件：$names"
+          }
+
+          "SINGLE_PUBLISH_DIR=$singleDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $sizeMb = $exe[0].Length / 1MB
+          Write-Output ("单文件发布目录：1 个文件，{0:N1} MB" -f $sizeMb)
+
       - name: 生成版本说明（附带该次发版之前的提交记录）
         id: notes
         shell: bash
@@ -147,6 +185,7 @@ jobs:
           META_TAG: ${{ steps.meta.outputs.tag }}
           META_RELEASE: ${{ steps.meta.outputs.release }}
           META_PACKAGE: ${{ steps.meta.outputs.package }}
+          META_SINGLE: ${{ steps.meta.outputs.single }}
           META_FULL_SHA: ${{ steps.meta.outputs.full_sha }}
           META_SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
         run: |
@@ -191,8 +230,11 @@ jobs:
             echo
             echo "### 下载与校验"
             echo
-            echo "- \`${META_PACKAGE}\`：自包含 .NET 10 运行时，解压即用（Windows 10 1809+ x64）"
-            echo "- \`SHA256SUMS.txt\`：SHA-256 校验值（\`certutil -hashfile ${META_PACKAGE} SHA256\`）"
+            echo "- \`${META_SINGLE}\`：**单文件版**（自包含 .NET 10 运行时，仅一个 exe，下载后直接运行；应用内自动更新会下载新的单文件 exe 并替换自身）"
+            echo "- \`${META_PACKAGE}\`：**文件夹版**（自包含 .NET 10 运行时，解压即用；应用内自动更新会下载 zip 并覆盖解压目录）"
+            echo "- \`SHA256SUMS.txt\`：两个产物的 SHA-256 校验值（\`certutil -hashfile <文件名> SHA256\`）"
+            echo
+            echo "> 两种产物功能完全相同，任选其一即可（Windows 10 1809+ x64）。应用内「设置 → 软件更新」会检测 GitHub Latest Release，并按当前版本是单文件版还是文件夹版自动选择对应产物更新。"
             echo
             if [ "$META_RELEASE" = "true" ]; then
               echo "### 该次发版之前的提交"
@@ -219,9 +261,10 @@ jobs:
             echo
             echo "### 安装与使用"
             echo
-            echo "1. 解压 \`${META_PACKAGE}\` 到任意目录；"
-            echo "2. 运行 \`MiniLrcMusicPlayer.exe\`（无需单独安装 .NET 运行时）；"
-            echo "3. 使用说明、快捷键与 ClassLink 对接见包内 \`README.md\`，开发记录见 \`docs/WORKLOG.md\`。"
+            echo "1. 单文件版：直接运行 \`${META_SINGLE}\`（可重命名为 \`MiniLrcMusicPlayer.exe\`，无需解压、无需安装 .NET 运行时）；"
+            echo "2. 文件夹版：解压 \`${META_PACKAGE}\` 到任意目录，运行 \`MiniLrcMusicPlayer.exe\`（无需单独安装 .NET 运行时）；"
+            echo "3. 使用说明、快捷键与 ClassLink 对接见包内 \`README.md\`，开发记录见 \`docs/WORKLOG.md\`；"
+            echo "4. 自动更新：「设置 → 软件更新」可手动检查或开启启动时自动检查，更新时按当前打包方式下载对应产物并在重启后生效。"
           } > "$notes"
 
           {
@@ -232,15 +275,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "file=$notes" >> "$GITHUB_OUTPUT"
 
-      - name: 组装压缩包并生成校验值
+      - name: 组装产物并生成校验值
         shell: pwsh
         env:
           META_PACKAGE: ${{ steps.meta.outputs.package }}
+          META_SINGLE: ${{ steps.meta.outputs.single }}
           META_ARTIFACT: ${{ steps.meta.outputs.artifact }}
           NOTES_FILE: ${{ steps.notes.outputs.file }}
         run: |
           $ErrorActionPreference = 'Stop'
           $publishDir = $env:PUBLISH_DIR
+          $singleDir = $env:SINGLE_PUBLISH_DIR
           $outDir = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
@@ -256,21 +301,28 @@ jobs:
           if (Test-Path $zip) { Remove-Item $zip -Force }
           Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zip -CompressionLevel Optimal
 
+          $singleOut = Join-Path $outDir $env:META_SINGLE
+          if (Test-Path $singleOut) { Remove-Item $singleOut -Force }
+          Copy-Item (Join-Path $singleDir 'MiniLrcMusicPlayer.exe') $singleOut -Force
+
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          $sumsLine = "$hash  $($env:META_PACKAGE)`n"
+          $singleHash = (Get-FileHash -Algorithm SHA256 $singleOut).Hash.ToLowerInvariant()
+          $sumsLine = "$hash  $($env:META_PACKAGE)`n$singleHash  $($env:META_SINGLE)`n"
           [System.IO.File]::WriteAllText((Join-Path $outDir 'SHA256SUMS.txt'), $sumsLine, [System.Text.UTF8Encoding]::new($false))
 
           "SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $sizeMb = (Get-Item $zip).Length / 1MB
+          $singleMb = (Get-Item $singleOut).Length / 1MB
           $origMb = (Get-ChildItem $publishDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
           Write-Output ("压缩包 {0}：{1:N1} MB（原始 {2:N1} MB），SHA-256：{3}" -f $env:META_PACKAGE, $sizeMb, $origMb, $hash)
+          Write-Output ("单文件 {0}：{1:N1} MB，SHA-256：{2}" -f $env:META_SINGLE, $singleMb, $singleHash)
 
           $summary = @(
             ""
             "### 打包产物"
             ""
-            "- 产物：$($env:META_PACKAGE)（$([math]::Round($sizeMb, 1)) MB）"
-            "- SHA-256：$hash"
+            "- 单文件版：$($env:META_SINGLE)（$([math]::Round($singleMb, 1)) MB），SHA-256：$singleHash"
+            "- 文件夹版：$($env:META_PACKAGE)（$([math]::Round($sizeMb, 1)) MB），SHA-256：$hash"
             "- Artifact：$($env:META_ARTIFACT)（Actions 运行页面底部可下载，保留 30 天）"
           ) -join "`n"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary -Encoding utf8
@@ -281,6 +333,7 @@ jobs:
           name: ${{ steps.meta.outputs.artifact }}
           path: |
             artifacts/${{ steps.meta.outputs.package }}
+            artifacts/${{ steps.meta.outputs.single }}
             artifacts/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
@@ -292,12 +345,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
           PACKAGE: ${{ steps.meta.outputs.package }}
+          SINGLE: ${{ steps.meta.outputs.single }}
           NOTES_FILE: ${{ steps.notes.outputs.file }}
           PRERELEASE: ${{ inputs.prerelease }}
           DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
-          args=(release create "$TAG" "artifacts/$PACKAGE" "artifacts/SHA256SUMS.txt"
+          args=(release create "$TAG" "artifacts/$PACKAGE" "artifacts/$SINGLE" "artifacts/SHA256SUMS.txt"
                 --target "$GITHUB_SHA"
                 --title "MiniLrcMusicPlayer $TAG"
                 --notes-file "$NOTES_FILE")

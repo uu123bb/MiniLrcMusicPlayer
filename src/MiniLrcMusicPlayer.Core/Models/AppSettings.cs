@@ -10,6 +10,9 @@ public sealed class AppSettings
     public long LyricOffsetMs { get; set; }
     public string? LastTrackId { get; set; }
 
+    /// <summary>启动时自动检测 GitHub Latest Release 是否有新版本。</summary>
+    public bool AutoCheckUpdates { get; set; } = true;
+
     public LyricsSettings Lyrics { get; set; } = new();
     public ClassLinkSettings ClassLink { get; set; } = new();
     public MiniWindowSettings MiniWindow { get; set; } = new();

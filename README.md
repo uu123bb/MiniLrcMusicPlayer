@@ -13,7 +13,7 @@
 
 - **本地音乐库**：添加文件 / 文件夹（递归扫描），读取标题、歌手、专辑、时长、封面与内嵌歌词；支持搜索过滤。
 - **FluentUI 界面**：WPF-UI 4（Mica / Acrylic 背景、圆角、Fluent 控件、深色 / 浅色 / 跟随系统主题）。
-- **Noto Sans 字体**：随应用分发 Noto Sans SC 与 Noto Sans JP，无需在系统安装。歌词每一行自动判定语言——**日文行（含假名或带注音）使用 Noto Sans JP，其余使用 Noto Sans SC**。
+- **Noto Sans 字体**：随应用分发 Noto Sans SC 与 Noto Sans JP（OTF 作为程序集资源嵌入，文件夹版与单文件版同样可用），无需在系统安装。歌词每一行自动判定语言——**日文行（含假名或带注音）使用 Noto Sans JP，其余使用 Noto Sans SC**。
 - **歌词获取优先级**：`音频文件内嵌标签` → `同名 LRC / QRC / KRC 文件` → `在线获取（带本地缓存）`；都获取不到时**不显示歌词**。可在「正在播放」页点「选择歌词」为当前曲目**手动选择歌词**：自动 / 内嵌标签 / 同名文件 / 本地歌词文件（`.lrc/.qrc/.krc`）/ 按来源分组的在线候选（最多 5 条 / 来源）；选择按曲目记住（`LyricSelection`），所选来源不可用时自动回落。
 - **多格式歌词解析**
   - LRC：多种时间戳写法、`[offset]`、一行多时间戳、增强型 LRC 行内逐字标签 `<mm:ss.xx>`；GB18030 回落解码。
@@ -32,6 +32,7 @@
   - 权重随机（权重伪真随机）：每轮按权重无放回抽样（A-Res 指数竞赛键 `ln(u)/w`），每播放一次权重衰减、提前切歌额外衰减，全部走低时整体放大，越常听 / 刚听过的曲目越不容易被抽中。
 - **播放列表**：新建、重命名、删除，添加 / 移除 / 上下移动曲目；**自定义封面**——选择本地图片，或选用列表内某一首曲目的封面，也可以恢复默认渐变占位封面。
 - **批量操作**：音乐库与播放列表页的「批量管理」模式——每行显示复选框（点击行或复选框切换勾选），支持全选 / 取消全选，操作栏显示「已选 N / M 首」。音乐库可批量**添加到播放列表…**（已有列表或新建列表并添加）与批量**从音乐库移除**（同时清理所有播放列表中的引用，不删除本地音频文件）；播放列表可批量**上移 / 下移**（连续选中的曲目作为整体移动，移动后保持选中以便连续调整）、批量**加入其他列表…** 与批量**移出播放列表**。
+- **自动更新**：启动时自动（可在设置中关闭）或手动检测 GitHub Latest Release，按 SemVer 比较版本号；发现新版本时**按当前打包方式更新**——单文件版下载 `-win-x64-single.exe` 并替换自身，文件夹版（zip）下载 `-win-x64.zip` 后覆盖解压目录。下载后按 `SHA256SUMS.txt` 校验 SHA-256，确认后由后台脚本在应用退出后完成替换并重新启动；本地数据位于 `%LocalAppData%\MiniLrcMusicPlayer`，更新不影响曲库、播放列表与设置。
 
 ## 快速开始
 
@@ -44,7 +45,7 @@ dotnet build MiniLrcMusicPlayer.slnx -c Release
 # 运行界面
 dotnet run --project src/MiniLrcMusicPlayer/MiniLrcMusicPlayer.csproj -c Release
 
-# 运行单元测试（77 个）
+# 运行单元测试（97 个）
 dotnet test tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj
 ```
 
@@ -66,22 +67,32 @@ dotnet test tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj
 1. 安装 .NET 10 SDK（带 NuGet 缓存）并拉取完整提交历史与标签；
 2. 校验版本号格式；勾选发版时还会校验对应标签是否已存在（已存在直接失败，避免覆盖已发布版本）；
 3. `dotnet restore` + 单元测试；
-4. `dotnet publish` 生成 win-x64 自包含程序（版本号注入程序集，设置页显示的应用版本即该版本号）；
-5. 把 `README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、`docs/WORKLOG.md` 与自动生成的 `release-notes.md` 一并打进 `MiniLrcMusicPlayer-<版本>-win-x64.zip`，同时生成 `SHA256SUMS.txt`；
-6. 上传压缩包与校验值到 Actions Artifact（保留 30 天）；
-7. **勾选 `release` 时**：以本次运行的提交为 target 创建版本标签与 GitHub Release，上传压缩包与校验值。Release 说明会附带**该次发版之前的提交记录**：
+4. `dotnet publish` 生成两种 win-x64 自包含产物（版本号注入程序集，设置页显示的应用版本即该版本号）：
+   - **文件夹版**：普通自包含发布，输出目录连同 `README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、`docs/WORKLOG.md` 与自动生成的 `release-notes.md` 打包为 `MiniLrcMusicPlayer-<版本>-win-x64.zip`；
+   - **单文件版**：`PublishSingleFile=true` + `IncludeNativeLibrariesForSelfExtract=true` + `EnableCompressionInSingleFile=true`，只输出一个 `MiniLrcMusicPlayer.exe`（构建时会校验发布目录确实只有这一个文件），重命名为 `MiniLrcMusicPlayer-<版本>-win-x64-single.exe`；
+5. 生成 `SHA256SUMS.txt`（两行，分别对应压缩包与单文件 exe）；
+6. 上传两种产物与校验值到 Actions Artifact（保留 30 天）；
+7. **勾选 `release` 时**：以本次运行的提交为 target 创建版本标签与 GitHub Release，上传 zip、单文件 exe 与校验值（应用内自动更新据此按打包方式选择下载）。Release 说明会附带**该次发版之前的提交记录**：
    - 已有上一版本标签时，列出 `上一个标签..本次` 的全部提交（如 `v1.0.0..v1.1.0`）；
    - 首次发版时，列出仓库全部提交；
    - 标签指向该次运行的提交，该次发版之前的全部提交历史都包含在标签内；同一份提交清单也会写入包内 `release-notes.md` 并展示在 Actions 运行摘要中。
 
-仅打包（不勾选 `release`）时产物名为 `MiniLrcMusicPlayer-<版本>-dev.<短提交>-win-x64.zip`，不会创建标签或 Release。
+仅打包（不勾选 `release`）时产物名为 `MiniLrcMusicPlayer-<版本>-dev.<短提交>-win-x64.zip` 与 `MiniLrcMusicPlayer-<版本>-dev.<短提交>-win-x64-single.exe`，不会创建标签或 Release。
 
 本地等价命令：
 
 ```powershell
 dotnet test tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj -c Release
+
+# 文件夹版
 dotnet publish src/MiniLrcMusicPlayer/MiniLrcMusicPlayer.csproj -c Release -r win-x64 --self-contained true `
   -p:Version=1.1.0 -p:InformationalVersion=1.1.0 -o publish
+
+# 单文件版（输出目录仅一个 MiniLrcMusicPlayer.exe）
+dotnet publish src/MiniLrcMusicPlayer/MiniLrcMusicPlayer.csproj -c Release -r win-x64 --self-contained true `
+  -p:Version=1.1.0 -p:InformationalVersion=1.1.0 -p:PublishSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+  -p:DebugType=none -p:DebugSymbols=false -o publish-single
 ```
 
 ## 使用说明
@@ -139,6 +150,18 @@ dotnet publish src/MiniLrcMusicPlayer/MiniLrcMusicPlayer.csproj -c Release -r wi
 4. **移出播放列表**：确认「确定要从「列表名」移除所选的 N 首曲目吗？」后批量移出（不删除音乐库曲目；若封面引用被移出的曲目则恢复默认封面）。
 5. 切换或打开另一个播放列表时自动退出批量模式（删除当前播放列表同样退出）；行右键菜单的单曲操作保持可用。
 
+### 软件更新（自动更新）
+
+「设置 → 软件更新」卡片显示当前版本与打包方式（单文件版 / 文件夹版 zip），并可：
+
+- **启动时自动检查更新**（默认开启，可关闭）：启动后在后台静默请求 GitHub `releases/latest`，发现新版本时在主窗口顶部轻提示「发现新版本 vX.Y.Z，可在『设置 → 软件更新』中下载安装」；
+- **检查更新**：手动检测并显示状态——已是最新、发现新版本（附更新说明与「查看 Release 页面」按钮），或失败原因；
+- **下载并安装更新**：确认后按当前打包方式执行：
+  - **单文件版**：下载 `MiniLrcMusicPlayer-<tag>-win-x64-single.exe`，退出后由后台 PowerShell 脚本替换当前 exe 并重新启动；
+  - **文件夹版（zip）**：下载 `MiniLrcMusicPlayer-<tag>-win-x64.zip` 解压到暂存目录，退出后由后台脚本把新文件覆盖到当前安装目录并重新启动（保留曲库等本地数据，它们不在安装目录内）；
+- 下载过程显示进度与已下载 / 总大小，并按 Release 中的 `SHA256SUMS.txt` 校验文件完整性；安装目录不可写或校验失败时会中止并在状态行提示，不会破坏现有文件；
+- 自动更新只检测 GitHub 最新正式版（Latest Release，不含草稿与预发布）；若最新版本缺少与当前打包方式匹配的附件（例如旧版本只发布了 zip），会提示前往 Release 页面手动下载。
+
 ### 播放列表封面
 
 - 点击播放列表封面（或曲目右键菜单「用此曲目封面作为播放列表封面」）：
@@ -182,14 +205,16 @@ MiniLrcMusicPlayer.slnx
 │  │     │  ├─ Parsers/                   # LrcParser、QrcParser、KrcParser、KanaRubyParser、SecondaryLyricsMerger
 │  │     │  └─ Crypto/                    # QqDes、QrcDecrypter、KrcDecrypter、ZlibText
 │  │     ├─ Playback/                     # PlaybackQueue（5 种模式）、PlaybackStatsService（权重）
+│  │     ├─ Updates/                      # SemVer 比较、GitHub Latest Release 客户端、附件选择、SHA256 校验
 │  │     └─ ClassLink/                    # 协议 DTO、载荷构建、ClassLinkReporter（状态/锚点/心跳/封面上报）
 │  └─ MiniLrcMusicPlayer/                 # WPF 应用（net10.0-windows10.0.19041.0）
-│     ├─ Assets/Fonts/                    # Noto Sans SC / JP（Regular + Bold）
+│     ├─ Assets/Fonts/                    # Noto Sans SC / JP（OTF 以 Resource 嵌入程序集）
 │     ├─ Controls/                        # LyricsLineView（Ruby/翻译/换行/字体切换）、LyricsView（高亮滚动）
-│     ├─ Services/                        # AudioPlayerService（WinRT MediaPlayer + SMTC）、PlaybackService、字体/封面加载
+│     ├─ Services/                        # AudioPlayerService（WinRT MediaPlayer + SMTC）、PlaybackService、UpdateService、字体/封面加载
 │     ├─ ViewModels/                      # MainViewModel、SettingsViewModel、行/播放列表条目
 │     └─ Views/                           # MainWindow、MiniWindow、四个页面、选择/输入对话框
-├─ tests/MiniLrcMusicPlayer.Tests/        # xUnit：歌词解析/加解密/优先级/队列与权重随机/ClassLink
+├─ tests/MiniLrcMusicPlayer.Tests/        # xUnit：歌词解析/加解密/优先级/队列与权重随机/ClassLink/更新
+├─ .github/workflows/package.yml          # 手动打包 / 发版（zip 文件夹版 + 单文件 exe）
 └─ docs/
    ├─ WORKLOG.md                          # 开发工作笔记（调研、决策、问题与验证记录）
    └─ images/                             # README 截图
@@ -207,6 +232,7 @@ MiniLrcMusicPlayer.slnx
 
 - 在线歌词来源为第三方平台的非官方 Web 接口，可能因平台调整而失效或被限流；可在设置中切换来源或关闭在线搜索。当前未实现 TTML / AMLL 歌词源与对唱 / 背景人声标记（`IsBG` / `IsDuet` 恒为 false）。
 - 音频解码能力取决于 Windows 媒体基础（Media Foundation）与本机已安装的解码器。
+- 自动更新需要能访问 GitHub API 与 Releases 下载（`api.github.com`、`github.com`、`objects.githubusercontent.com`）；网络不可达时自动检查会静默失败，可到 Release 页面手动下载。自动更新会重启应用；安装目录需对当前用户可写，放在只读位置（如 `Program Files`）时需管理员权限或改用手动下载。
 - LRC 行级歌词不包含逐字时间，主界面按行高亮；逐字扫光效果只对 QRC / KRC / 增强型 LRC 生效（ClassLink 端 LRC 会以整行扫光呈现）。
 
 ## 许可

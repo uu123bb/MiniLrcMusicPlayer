@@ -51,11 +51,12 @@ public partial class MainWindow : FluentWindow
         }
 
         _vm.PropertyChanged += OnViewModelPropertyChanged;
-        _vm.ToastRequested += ShowToast;
+        _vm.ToastRequested += message => ShowToast(message);
         _vm.Playlists.CollectionChanged += OnPlaylistsCollectionChanged;
         _services.Playback.PropertyChanged += OnPlaybackPropertyChanged;
         _services.Playback.PositionChanged += OnPositionChanged;
         _services.Settings.Changed += OnSettingsChanged;
+        _services.Update.UpdateAvailable += OnUpdateAvailable;
         _appliedTheme = _services.Settings.Settings.Theme;
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };
@@ -135,6 +136,7 @@ public partial class MainWindow : FluentWindow
     private void OnClosed(object? sender, EventArgs e)
     {
         _closing = true;
+        _services.Update.UpdateAvailable -= OnUpdateAvailable;
         if (_miniWindow != null)
         {
             _miniWindow.ReturnToMainRequested -= ReturnFromMini;
@@ -502,7 +504,23 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private void ShowToast(string message)
+    private void OnUpdateAvailable(string version)
+    {
+        if (_closing)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnUpdateAvailable(version));
+            return;
+        }
+
+        ShowToast($"发现新版本 {version}，可在「设置 → 软件更新」中下载安装", 5.0);
+    }
+
+    private void ShowToast(string message, double seconds = 2.6)
     {
         if (string.IsNullOrWhiteSpace(message) || _closing)
         {
@@ -512,6 +530,7 @@ public partial class MainWindow : FluentWindow
         ToastText.Text = message;
         ToastBorder.Visibility = Visibility.Visible;
         _toastTimer.Stop();
+        _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
         _toastTimer.Start();
     }
 }

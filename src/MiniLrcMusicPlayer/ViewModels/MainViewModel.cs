@@ -32,7 +32,7 @@ public sealed class MainViewModel : ObservableObject
     public MainViewModel(AppServices services)
     {
         _services = services;
-        Settings = new SettingsViewModel(services.Settings, services.Playback);
+        Settings = new SettingsViewModel(services.Settings, services.Playback, services.Update);
 
         _services.Playlists.Changed += (_, _) =>
         {

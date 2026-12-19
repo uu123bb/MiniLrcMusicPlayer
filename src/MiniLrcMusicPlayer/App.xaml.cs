@@ -41,6 +41,11 @@ public partial class App : Application
             MainWindow = window;
             window.Show();
             Log.Info("主窗口已显示");
+
+            if (Services.Settings.Settings.AutoCheckUpdates)
+            {
+                _ = Services.Update.AutoCheckAsync();
+            }
         }
         catch (Exception ex)
         {

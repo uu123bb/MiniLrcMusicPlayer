@@ -27,9 +27,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Assets\Fonts\*.otf">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
+    <!-- 字体嵌入程序集资源（pack URI 加载），保证单文件发布后仍可用 -->
+    <Resource Include="Assets\Fonts\*.otf" />
     <Resource Include="Assets\App.ico" />
   </ItemGroup>
 

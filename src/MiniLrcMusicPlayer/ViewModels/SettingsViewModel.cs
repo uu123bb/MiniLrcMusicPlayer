@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MiniLrcMusicPlayer.Core.Models;
 using MiniLrcMusicPlayer.Core.Services;
@@ -25,30 +24,32 @@ public sealed class SettingsViewModel : ObservableObject
 
     private sealed record ProviderCatalogEntry(string Id, string Name, string Description);
 
-    public SettingsViewModel(SettingsService settings, PlaybackService playback)
+    public SettingsViewModel(SettingsService settings, PlaybackService playback, UpdateService update)
     {
         _settings = settings;
         _playback = playback;
+        Update = update;
         _playback.ClassLinkStatusChanged += _ => OnPropertyChanged(nameof(ClassLinkStatus));
         Reload();
     }
 
+    public UpdateService Update { get; }
+
     public string ClassLinkStatus => _playback.ClassLinkStatus;
 
     /// <summary>应用版本：来自程序集信息版本（CI 发版时通过 -p:Version / -p:InformationalVersion 注入）。</summary>
-    public string AppVersion { get; } = ResolveAppVersion();
+    public string AppVersion => AppInfo.Version;
 
-    private static string ResolveAppVersion()
+    /// <summary>启动时自动检测 GitHub Latest Release。</summary>
+    public bool AutoCheckUpdates
     {
-        var assembly = typeof(SettingsViewModel).Assembly;
-        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        if (!string.IsNullOrWhiteSpace(informational))
+        get => _settings.Settings.AutoCheckUpdates;
+        set
         {
-            var metadataIndex = informational.IndexOf('+');
-            return metadataIndex >= 0 ? informational[..metadataIndex] : informational;
+            if (_syncing || _settings.Settings.AutoCheckUpdates == value) return;
+            _settings.Update(s => s.AutoCheckUpdates = value);
+            OnPropertyChanged();
         }
-
-        return assembly.GetName().Version?.ToString(3) ?? "1.0.0";
     }
 
     public IReadOnlyList<string> ThemeOptions { get; } = ["跟随系统", "深色", "浅色"];
