@@ -257,7 +257,8 @@ jobs:
           Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zip -CompressionLevel Optimal
 
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          "$hash  $($env:META_PACKAGE)" | Out-File -FilePath (Join-Path $outDir 'SHA256SUMS.txt') -Encoding ascii
+          $sumsLine = "$hash  $($env:META_PACKAGE)`n"
+          [System.IO.File]::WriteAllText((Join-Path $outDir 'SHA256SUMS.txt'), $sumsLine, [System.Text.UTF8Encoding]::new($false))
 
           "SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $sizeMb = (Get-Item $zip).Length / 1MB
