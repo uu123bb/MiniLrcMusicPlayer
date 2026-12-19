@@ -1,0 +1,324 @@
+name: 手动打包 / 发版
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（发版时必填，如 v1.1.0 或 1.1.0；仅打包可留空）'
+        required: false
+        default: ''
+        type: string
+      release:
+        description: '创建 GitHub Release 并上传产物（说明中自动附带该次发版之前的提交）'
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: '标记为 Pre-release（仅发版时生效）'
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: 'Release 存为草稿，暂不公开（仅发版时生效）'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+  package:
+    name: 测试 · 打包 · 发版
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码（完整历史与标签，用于生成提交记录）
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 安装 .NET 10 SDK（含 NuGet 缓存）
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: 解析版本号与产物名
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          release="${INPUT_RELEASE:-false}"
+          raw="$(printf '%s' "${INPUT_VERSION:-}" | tr -d '[:space:]')"
+
+          if [ -z "$raw" ]; then
+            if [ "$release" = "true" ]; then
+              echo "::error title=缺少版本号::勾选发版时必须填写版本号（例如 v1.1.0 或 1.1.0）"
+              exit 1
+            fi
+            semver="1.0.0"
+            tag=""
+          else
+            semver="${raw#[vV]}"
+            semver="$(printf '%s' "$semver" | sed 's/+.*$//')"
+            if ! printf '%s' "$semver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "::error title=版本号格式无效::收到的版本号是 \"$raw\"，应形如 v1.1.0、1.1.0 或 v1.2.0-rc.1"
+              exit 1
+            fi
+            tag="v$semver"
+          fi
+
+          short_sha="$(git rev-parse --short=7 HEAD)"
+          full_sha="$(git rev-parse HEAD)"
+
+          if [ "$release" = "true" ]; then
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1 \
+              || [ -n "$(git ls-remote --tags origin "refs/tags/$tag" 2>/dev/null)" ]; then
+              echo "::error title=标签已存在::标签 $tag 在仓库中已存在，请更换版本号；如需重发请先删除对应的 Release 与标签"
+              exit 1
+            fi
+            package="MiniLrcMusicPlayer-${tag}-win-x64.zip"
+            artifact="MiniLrcMusicPlayer-${tag}-win-x64"
+          else
+            package="MiniLrcMusicPlayer-${semver}-dev.${short_sha}-win-x64.zip"
+            artifact="MiniLrcMusicPlayer-${semver}-dev.${short_sha}-win-x64"
+          fi
+
+          echo "版本：$semver，标签：${tag:-（仅打包，不发版）}，产物：$package，提交：$short_sha"
+          {
+            echo "version=$semver"
+            echo "tag=$tag"
+            echo "release=$release"
+            echo "full_sha=$full_sha"
+            echo "short_sha=$short_sha"
+            echo "package=$package"
+            echo "artifact=$artifact"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 还原依赖
+        run: dotnet restore MiniLrcMusicPlayer.slnx
+
+      - name: 运行单元测试
+        run: dotnet test tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj -c Release --no-restore --nologo --logger "console;verbosity=minimal"
+
+      - name: 发布 win-x64 自包含程序
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publishDir = Join-Path $env:RUNNER_TEMP 'publish'
+          if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
+
+          $ver = $env:APP_VERSION
+          dotnet publish src/MiniLrcMusicPlayer/MiniLrcMusicPlayer.csproj `
+            -c Release -r win-x64 --self-contained true `
+            "-p:Version=$ver" `
+            "-p:InformationalVersion=$ver" `
+            -p:IncludeSourceRevisionInInformationalVersion=false `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o $publishDir --nologo
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败（退出码 $LASTEXITCODE）" }
+
+          "PUBLISH_DIR=$publishDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $files = Get-ChildItem $publishDir -Recurse -File
+          $sizeMb = ($files | Measure-Object Length -Sum).Sum / 1MB
+          Write-Output ("发布目录：{0} 个文件，{1:N1} MB" -f $files.Count, $sizeMb)
+
+      - name: 生成版本说明（附带该次发版之前的提交记录）
+        id: notes
+        shell: bash
+        env:
+          META_VERSION: ${{ steps.meta.outputs.version }}
+          META_TAG: ${{ steps.meta.outputs.tag }}
+          META_RELEASE: ${{ steps.meta.outputs.release }}
+          META_PACKAGE: ${{ steps.meta.outputs.package }}
+          META_FULL_SHA: ${{ steps.meta.outputs.full_sha }}
+          META_SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          commits_file="$RUNNER_TEMP/commits.md"
+
+          # 上一个版本标签：当前提交可达的最近 v* 标签（本次要创建的标签已在校验阶段确认不存在）
+          prev_tag="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)"
+          if [ -n "$prev_tag" ]; then
+            range="${prev_tag}..HEAD"
+            range_desc="\`${prev_tag}..${META_TAG:-HEAD}\`"
+            commits_title="自上一个版本 \`${prev_tag}\` 以来的提交"
+          else
+            range="HEAD"
+            range_desc="\`HEAD\` 全部历史"
+            if [ "$META_RELEASE" = "true" ]; then
+              commits_title="仓库全部提交（首次发版，含该次发版之前的全部提交）"
+            else
+              commits_title="仓库全部提交（含本次构建之前的全部提交）"
+            fi
+          fi
+          build_label="${META_TAG:-v${META_VERSION}-dev.${META_SHORT_SHA}}"
+          if [ -n "$prev_tag" ]; then
+            earlier_note="；更早版本的提交见 \`${prev_tag}\` 的 Release"
+          else
+            earlier_note=""
+          fi
+
+          commit_count="$(git rev-list --count "$range")"
+          if [ "$commit_count" -gt 0 ]; then
+            git -c core.quotepath=false log --pretty=format:'- %h %s（%an，%ad）' --date=short "$range" > "$commits_file"
+            printf '\n' >> "$commits_file"
+          else
+            printf -- '- （没有新提交，本版本与上一版本内容一致）\n' > "$commits_file"
+          fi
+
+          {
+            echo "## MiniLrcMusicPlayer ${build_label}"
+            echo
+            echo "Windows x64 本地音频播放器（C# / .NET 10 / WPF / FluentUI）：逐字歌词、Ruby 注音、SMTC、ClassLink、小窗与播放列表。"
+            echo
+            echo "### 下载与校验"
+            echo
+            echo "- \`${META_PACKAGE}\`：自包含 .NET 10 运行时，解压即用（Windows 10 1809+ x64）"
+            echo "- \`SHA256SUMS.txt\`：SHA-256 校验值（\`certutil -hashfile ${META_PACKAGE} SHA256\`）"
+            echo
+            if [ "$META_RELEASE" = "true" ]; then
+              echo "### 该次发版之前的提交"
+            else
+              echo "### 本次构建包含的提交"
+            fi
+            echo
+            echo "${commits_title}，共 ${commit_count} 个提交（${range_desc}）："
+            echo
+            cat "$commits_file"
+            echo
+            if [ "$META_RELEASE" = "true" ]; then
+              echo "> 版本标签 \`${META_TAG}\` 指向提交 \`${META_FULL_SHA}\`，该次发版之前的全部提交历史都包含在该标签内${earlier_note}。"
+            else
+              echo "> 本次构建对应提交 \`${META_FULL_SHA}\`。"
+            fi
+            echo
+            echo "### 构建信息"
+            echo
+            echo "- 版本：\`${build_label}\`"
+            echo "- 提交：\`${META_FULL_SHA}\`"
+            echo "- 构建时间（UTC）：$(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo "- 工作流运行：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo "### 安装与使用"
+            echo
+            echo "1. 解压 \`${META_PACKAGE}\` 到任意目录；"
+            echo "2. 运行 \`MiniLrcMusicPlayer.exe\`（无需单独安装 .NET 运行时）；"
+            echo "3. 使用说明、快捷键与 ClassLink 对接见包内 \`README.md\`，开发记录见 \`docs/WORKLOG.md\`。"
+          } > "$notes"
+
+          {
+            echo ""
+            echo "---"
+            echo
+            cat "$notes"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "file=$notes" >> "$GITHUB_OUTPUT"
+
+      - name: 组装压缩包并生成校验值
+        shell: pwsh
+        env:
+          META_PACKAGE: ${{ steps.meta.outputs.package }}
+          META_ARTIFACT: ${{ steps.meta.outputs.artifact }}
+          NOTES_FILE: ${{ steps.notes.outputs.file }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publishDir = $env:PUBLISH_DIR
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          foreach ($f in 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+            Copy-Item (Join-Path $env:GITHUB_WORKSPACE $f) (Join-Path $publishDir $f) -Force
+          }
+          Copy-Item $env:NOTES_FILE (Join-Path $publishDir 'release-notes.md') -Force
+          $docsDir = Join-Path $publishDir 'docs'
+          New-Item -ItemType Directory -Force -Path $docsDir | Out-Null
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'docs\WORKLOG.md') (Join-Path $docsDir 'WORKLOG.md') -Force
+
+          $zip = Join-Path $outDir $env:META_PACKAGE
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $publishDir '*') -DestinationPath $zip -CompressionLevel Optimal
+
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          "$hash  $($env:META_PACKAGE)" | Out-File -FilePath (Join-Path $outDir 'SHA256SUMS.txt') -Encoding ascii
+
+          "SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $sizeMb = (Get-Item $zip).Length / 1MB
+          $origMb = (Get-ChildItem $publishDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
+          Write-Output ("压缩包 {0}：{1:N1} MB（原始 {2:N1} MB），SHA-256：{3}" -f $env:META_PACKAGE, $sizeMb, $origMb, $hash)
+
+          $summary = @(
+            ""
+            "### 打包产物"
+            ""
+            "- 产物：$($env:META_PACKAGE)（$([math]::Round($sizeMb, 1)) MB）"
+            "- SHA-256：$hash"
+            "- Artifact：$($env:META_ARTIFACT)（Actions 运行页面底部可下载，保留 30 天）"
+          ) -join "`n"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary -Encoding utf8
+
+      - name: 上传打包产物（Artifact）
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: |
+            artifacts/${{ steps.meta.outputs.package }}
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 创建 GitHub Release（可选）
+        if: ${{ inputs.release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PACKAGE: ${{ steps.meta.outputs.package }}
+          NOTES_FILE: ${{ steps.notes.outputs.file }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          args=(release create "$TAG" "artifacts/$PACKAGE" "artifacts/SHA256SUMS.txt"
+                --target "$GITHUB_SHA"
+                --title "MiniLrcMusicPlayer $TAG"
+                --notes-file "$NOTES_FILE")
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          if [ "$DRAFT" = "true" ]; then
+            args+=(--draft)
+          fi
+
+          url="$(gh release create "${args[@]}")"
+          echo "Release 已创建：$url"
+          {
+            echo ""
+            echo "### GitHub Release"
+            echo ""
+            echo "- 链接：$url"
+            echo "- 标签 \`$TAG\` 指向提交 \`$GITHUB_SHA\`，包含该次发版之前的全部提交"
+            if [ "$PRERELEASE" = "true" ]; then
+              echo "- 类型：Pre-release"
+            fi
+            if [ "$DRAFT" = "true" ]; then
+              echo "- 状态：草稿（需在 Releases 页面点击 Publish 后公开，标签届时才创建）"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

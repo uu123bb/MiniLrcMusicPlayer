@@ -49,6 +49,40 @@ dotnet test tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj
 
 首次启动后进入「音乐库」→「添加文件」或「添加文件夹」导入本地音频（MP3 / FLAC / WAV / M4A / AAC / WMA / OGG / OPUS / AIFF）。
 
+### 打包与发版（GitHub Actions）
+
+仓库自带手动触发的打包工作流 [`.github/workflows/package.yml`](.github/workflows/package.yml)：进入 **Actions → 手动打包 / 发版 → Run workflow**，按需填写输入项：
+
+| 输入 | 说明 |
+| --- | --- |
+| `version` | 版本号（如 `v1.1.0` 或 `1.1.0`）；**勾选发版时必填**，仅打包可留空（默认 `1.0.0`） |
+| `release` | 是否创建 GitHub Release 并上传产物（默认关闭，只做打包） |
+| `prerelease` | 标记为 Pre-release（仅发版时生效） |
+| `draft` | 存为草稿，不立即公开（仅发版时生效） |
+
+工作流流程（`windows-latest`）：
+
+1. 安装 .NET 10 SDK（带 NuGet 缓存）并拉取完整提交历史与标签；
+2. 校验版本号格式；勾选发版时还会校验对应标签是否已存在（已存在直接失败，避免覆盖已发布版本）；
+3. `dotnet restore` + 单元测试；
+4. `dotnet publish` 生成 win-x64 自包含程序（版本号注入程序集，设置页显示的应用版本即该版本号）；
+5. 把 `README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、`docs/WORKLOG.md` 与自动生成的 `release-notes.md` 一并打进 `MiniLrcMusicPlayer-<版本>-win-x64.zip`，同时生成 `SHA256SUMS.txt`；
+6. 上传压缩包与校验值到 Actions Artifact（保留 30 天）；
+7. **勾选 `release` 时**：以本次运行的提交为 target 创建版本标签与 GitHub Release，上传压缩包与校验值。Release 说明会附带**该次发版之前的提交记录**：
+   - 已有上一版本标签时，列出 `上一个标签..本次` 的全部提交（如 `v1.0.0..v1.1.0`）；
+   - 首次发版时，列出仓库全部提交；
+   - 标签指向该次运行的提交，该次发版之前的全部提交历史都包含在标签内；同一份提交清单也会写入包内 `release-notes.md` 并展示在 Actions 运行摘要中。
+
+仅打包（不勾选 `release`）时产物名为 `MiniLrcMusicPlayer-<版本>-dev.<短提交>-win-x64.zip`，不会创建标签或 Release。
+
+本地等价命令：
+
+```powershell
+dotnet test tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj -c Release
+dotnet publish src/MiniLrcMusicPlayer/MiniLrcMusicPlayer.csproj -c Release -r win-x64 --self-contained true `
+  -p:Version=1.1.0 -p:InformationalVersion=1.1.0 -o publish
+```
+
 ## 使用说明
 
 ### 快捷键

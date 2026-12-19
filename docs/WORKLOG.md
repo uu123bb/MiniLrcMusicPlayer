@@ -120,3 +120,42 @@
 - 播放列表拖拽排序、批量选择曲目。
 - 设置中的来源顺序可视化上移 / 下移。
 - 安装包（MSIX / Inno Setup）与开机自启；SMTC 缩略图使用当前曲目封面缓存的彩色主色做强调色。
+
+## 8. 迭代记录：GitHub Actions 手动打包与可选发版（2026-12-19）
+
+### 需求与设计
+
+- 新增 `.github/workflows/package.yml`：只通过 `workflow_dispatch` 手动触发（不随 push 自动运行），输入项为 `version`、`release`、`prerelease`、`draft`。
+- 流程：`actions/checkout@v7`（`fetch-depth: 0` + `fetch-tags: true`，拉全历史与标签）→ `actions/setup-dotnet@6` 安装 .NET 10 SDK 并启用内置 NuGet 缓存 → 版本解析与校验 → restore → 单元测试 → `dotnet publish -c Release -r win-x64 --self-contained true` → 组装 zip 与 `SHA256SUMS.txt` → `actions/upload-artifact@v7` 上传（保留 30 天）→ 可选 `gh release create`。
+- **版本与产物命名**：`version` 接受 `v1.1.0` 或 `1.1.0`（去掉前导 v 与 `+build`，必须匹配 `X.Y.Z[-pre]`）；发版时必须填写版本号且标签 `v<版本>` 不能已存在（本地 tag 与 `git ls-remote` 双重校验）。发版产物 `MiniLrcMusicPlayer-<tag>-win-x64.zip`，仅打包产物 `MiniLrcMusicPlayer-<版本>-dev.<短提交>-win-x64.zip`，不会和正式发行包重名。
+- **发版带上该次发版之前的提交**：
+  - 标签通过 `gh release create --target "$GITHUB_SHA"` 指向本次运行的提交，该次发版之前的全部提交历史都包含在标签内；
+  - Release 说明自动列出提交清单：用 `git describe --tags --abbrev=0 --match 'v*' HEAD` 找当前提交可达的最近版本标签，有则 `prev..HEAD`，无（首次发版）则 `HEAD` 全部历史；每条为 `- 短哈希 主题（作者，日期）`，并注明总数与范围；
+  - 同一份说明同时写入包内 `release-notes.md`、`release-notes` 临时文件作为 `--notes-file`，并输出到 Actions 运行摘要（`$GITHUB_STEP_SUMMARY`）；包内另带 `README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、`docs/WORKLOG.md`。
+  - 仅打包时说明改为「本次构建包含的提交」，不出现「版本标签」措辞。
+- **版本注入**：publish 时传 `-p:Version=<semver> -p:InformationalVersion=<semver> -p:IncludeSourceRevisionInInformationalVersion=false`；`SettingsViewModel.AppVersion` 原先硬编码 `"1.0.0"`，改为读取程序集 `AssemblyInformationalVersionAttribute`（去掉 `+` 元数据），使设置页显示的版本与发版版本号一致，本地构建仍为 `1.0.0`。
+- **压缩**：`dotnet publish` 去掉 pdb（`DebugType=none`、`DebugSymbols=false`）；发布目录约 189 MB，zip 约 60 MB 量级（自包含 .NET 10 Desktop 运行时）。
+- **CI 安全**：顶层 `permissions: contents: write`（创建 Release 需要），`concurrency` 按 ref 串行不取消；发布脚本通过 `env` 传入输入值，不直接拼接 `${{ inputs.* }}` 到 bash，避免注入；Token 用 `${{ github.token }}` 提供给 `gh`。
+
+### 遇到的问题与处理
+
+| 问题 | 原因 | 处理 |
+| --- | --- | --- |
+| PowerShell 步骤里带反引号的 Markdown 行内代码报“字符串缺少终止符” | PowerShell 中反引号是转义符，不能像 bash 那样用 `\`` 表示字面反引号 | zip step 的摘要改为数组 + `Add-Content`，不再在 PowerShell 字符串里写反引号 |
+| 在 PowerShell 中调用 `[System.IO.Compression.ZipFile]::CreateFromDirectory` 依赖程序集加载 | pwsh 7 默认未加载 `System.IO.Compression.ZipFile` 类型 | 改用内置 `Compress-Archive -CompressionLevel Optimal` |
+| 本地模拟中 `git tag` 报 “Terminal is dumb, but EDITOR unset” | 本机 git 配置了签名 / 附注标签，轻量 tag 不传消息触发编辑器 | 模拟测试改用 `-c tag.gpgSign=false -c tag.forceSignAnnotated=false tag -m ...` 创建临时附注标签，用完删除 |
+| 首次发版 / 仅打包时说明文案不当 | 初版固定写「更早版本的提交见上一版本的 Release」 | 按 `META_RELEASE` 与是否存在 `prev_tag` 条件生成措辞与标题（dev 包显示 `v<版本>-dev.<短提交>`） |
+
+### 验证记录
+
+- 本地 `dotnet build -c Release` 通过；本地 `dotnet publish -c Release -r win-x64 --self-contained true -p:Version=1.0.0 ...` 成功（252 个文件，189 MB），直接启动发布目录的 `MiniLrcMusicPlayer.exe`，日志显示字体 `SC=True JP=True Loaded=True`、主窗口已显示。
+- 从 workflow 中提取 bash 步骤做本地模拟：
+  - 版本解析：` v1.1.0 ` + `release=true` → tag `v1.1.0`、包名 `MiniLrcMusicPlayer-v1.1.0-win-x64.zip`；空版本 + `release=false` → dev 包名；空版本 + `release=true` → 报错退出；`v1.2` → 格式错误退出；
+  - 说明生成：有 `v1.0.0` 标签时列出 `v1.0.0..HEAD` 的 1 个提交；无标签首次发版列出全部 2 个提交；仅打包时标题/标签措辞正确；`$GITHUB_OUTPUT` 的 `file` 输出正常。
+- GitHub 实跑（push 后 `gh workflow run`）：
+  - 第一次仅打包（不勾选 release → 见下方「实跑结果」补充）；
+  - 第二次以 `v0.0.0-test` 勾选 `release + draft + prerelease` 验证发版路径，创建草稿 Release 后删除草稿并确认无标签残留。
+
+### 实跑结果
+
+（待 workflow 推送后补充：运行链接、artifact、Release 创建与删除情况。）

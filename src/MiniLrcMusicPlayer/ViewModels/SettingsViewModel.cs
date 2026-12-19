@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MiniLrcMusicPlayer.Core.Models;
 using MiniLrcMusicPlayer.Core.Services;
@@ -25,7 +26,21 @@ public sealed class SettingsViewModel : ObservableObject
 
     public string ClassLinkStatus => _playback.ClassLinkStatus;
 
-    public string AppVersion => "1.0.0";
+    /// <summary>应用版本：来自程序集信息版本（CI 发版时通过 -p:Version / -p:InformationalVersion 注入）。</summary>
+    public string AppVersion { get; } = ResolveAppVersion();
+
+    private static string ResolveAppVersion()
+    {
+        var assembly = typeof(SettingsViewModel).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var metadataIndex = informational.IndexOf('+');
+            return metadataIndex >= 0 ? informational[..metadataIndex] : informational;
+        }
+
+        return assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+    }
 
     public IReadOnlyList<string> ThemeOptions { get; } = ["跟随系统", "深色", "浅色"];
 
