@@ -221,4 +221,4 @@
   - 选「自动选择」→ `LyricSelection` 置 null、清除在线缓存后重新按顺序获取（酷狗 KRC 逐字，与初始一致）。
   - 设置页新列表显示 1 QQ 音乐 / 2 酷狗音乐 / 3 网易云音乐；点网易云「上移」→ `settings.json ProviderOrder = ["qqmusic","netease","kugou"]`、界面行序实时更新、当前曲目重新解析后缓存由酷狗变为网易云（Netease LRC）；点「下移」→ 恢复 `["qqmusic","kugou","netease"]`、缓存回到酷狗 KRC。
   - 测试完成已还原 AppData 备份并删除临时歌词文件 / 测试目录，用户曲库与设置恢复原样。
-- **GitHub Actions**：推送后手动触发一次仅打包 workflow 验证 Release 构建、69 个测试与打包产物（见提交后的运行记录）。
+- **GitHub Actions**：推送后手动触发一次仅打包 workflow（`release=false`）：run [50453420455](https://github.com/uu123bb/MiniLrcMusicPlayer/actions/runs/50453420455)（提交 `631eeff`）1m2s 成功，单元测试 / 发布 / 压缩 / 上传全部通过，Release 步骤 skipped；Artifact `MiniLrcMusicPlayer-1.0.0-dev.631eeff-win-x64`（93,911,276 字节）。
