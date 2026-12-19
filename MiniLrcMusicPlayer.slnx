@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MiniLrcMusicPlayer.Core/MiniLrcMusicPlayer.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj" />
+  </Folder>
+</Solution>
