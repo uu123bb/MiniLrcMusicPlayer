@@ -130,27 +130,49 @@ public sealed class LibraryService
         return AddFiles(files.ToList());
     }
 
-    public bool Remove(string trackId)
-    {
-        string? coverToDelete = null;
-        bool removed;
-        lock (_gate)
-        {
-            var index = _tracks.FindIndex(t => t.Id == trackId);
-            if (index < 0)
-            {
-                return false;
-            }
+    public bool Remove(string trackId) => RemoveMany([trackId]) > 0;
 
-            coverToDelete = _tracks[index].CoverPath;
-            _tracks.RemoveAt(index);
-            SaveLocked();
-            removed = true;
+    /// <summary>批量从音乐库移除曲目（不删除本地音频文件），并清理对应的封面缓存；返回实际移除数量。</summary>
+    public int RemoveMany(IEnumerable<string> trackIds)
+    {
+        var ids = new HashSet<string>(
+            trackIds.Where(id => !string.IsNullOrWhiteSpace(id)),
+            StringComparer.Ordinal);
+        if (ids.Count == 0)
+        {
+            return 0;
         }
 
-        if (removed)
+        var coversToDelete = new List<string?>();
+        var removed = 0;
+        lock (_gate)
         {
-            TryDeleteFile(coverToDelete);
+            for (var index = _tracks.Count - 1; index >= 0; index--)
+            {
+                var track = _tracks[index];
+                if (!ids.Contains(track.Id))
+                {
+                    continue;
+                }
+
+                coversToDelete.Add(track.CoverPath);
+                _tracks.RemoveAt(index);
+                removed++;
+            }
+
+            if (removed > 0)
+            {
+                SaveLocked();
+            }
+        }
+
+        if (removed > 0)
+        {
+            foreach (var cover in coversToDelete)
+            {
+                TryDeleteFile(cover);
+            }
+
             Changed?.Invoke(this, EventArgs.Empty);
         }
 

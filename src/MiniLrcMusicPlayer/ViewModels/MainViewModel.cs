@@ -19,9 +19,13 @@ public enum AppSection
 public sealed class MainViewModel : ObservableObject
 {
     private readonly AppServices _services;
+    private readonly HashSet<string> _libraryChecked = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _playlistChecked = new(StringComparer.Ordinal);
     private AppSection _section = AppSection.NowPlaying;
     private string? _currentPlaylistId;
     private string _searchText = string.Empty;
+    private bool _isLibraryBatch;
+    private bool _isPlaylistBatch;
 
     public event Action<string>? ToastRequested;
 
@@ -71,12 +75,25 @@ public sealed class MainViewModel : ObservableObject
                 return;
             }
 
+            if (value != AppSection.Library && _isLibraryBatch)
+            {
+                ClearLibraryChecked();
+                IsLibraryBatch = false;
+            }
 
             if (value != AppSection.Playlist)
             {
+                if (_isPlaylistBatch)
+                {
+                    ClearPlaylistChecked();
+                    IsPlaylistBatch = false;
+                }
+
+                _playlistChecked.Clear();
                 _currentPlaylistId = null;
                 PlaylistRows.Clear();
                 NotifyCurrentPlaylist();
+                NotifyPlaylistSelectionChanged();
             }
         }
     }
@@ -92,6 +109,11 @@ public sealed class MainViewModel : ObservableObject
         {
             if (SetProperty(ref _searchText, value ?? string.Empty))
             {
+                if (_isLibraryBatch)
+                {
+                    ClearLibraryChecked();
+                }
+
                 RefreshLibrary();
             }
         }
@@ -126,15 +148,21 @@ public sealed class MainViewModel : ObservableObject
             track.DisplayAlbum.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
 
         var currentId = _services.Playback.CurrentTrack?.Id;
+        var visibleIds = tracks.Select(track => track.Id).ToHashSet(StringComparer.Ordinal);
+        _libraryChecked.RemoveWhere(id => !visibleIds.Contains(id));
         LibraryRows.Clear();
         foreach (var track in tracks)
         {
-            LibraryRows.Add(new TrackRowViewModel(track) { IsCurrent = track.Id == currentId });
+            var row = new TrackRowViewModel(track) { IsCurrent = track.Id == currentId };
+            row.CheckedChanged += OnLibraryRowCheckedChanged;
+            row.IsChecked = _libraryChecked.Contains(track.Id);
+            LibraryRows.Add(row);
         }
 
         OnPropertyChanged(nameof(LibraryHasRows));
         OnPropertyChanged(nameof(LibraryIsEmpty));
         OnPropertyChanged(nameof(LibraryCountText));
+        NotifyLibrarySelectionChanged();
     }
 
     // ------------------------------------------------------------------ 播放列表
@@ -175,11 +203,14 @@ public sealed class MainViewModel : ObservableObject
             {
                 _currentPlaylistId = null;
                 PlaylistRows.Clear();
+                _playlistChecked.Clear();
             }
             else
             {
                 var currentId = _services.Playback.CurrentTrack?.Id;
                 PlaylistRows.Clear();
+                var validIds = playlist.TrackIds.ToHashSet(StringComparer.Ordinal);
+                _playlistChecked.RemoveWhere(id => !validIds.Contains(id));
                 var index = 1;
                 foreach (var trackId in playlist.TrackIds)
                 {
@@ -189,16 +220,21 @@ public sealed class MainViewModel : ObservableObject
                         continue;
                     }
 
-                    PlaylistRows.Add(new TrackRowViewModel(track, index++) { IsCurrent = track.Id == currentId });
+                    var row = new TrackRowViewModel(track, index++) { IsCurrent = track.Id == currentId };
+                    row.CheckedChanged += OnPlaylistRowCheckedChanged;
+                    row.IsChecked = _playlistChecked.Contains(track.Id);
+                    PlaylistRows.Add(row);
                 }
             }
         }
         else
         {
             PlaylistRows.Clear();
+            _playlistChecked.Clear();
         }
 
         NotifyCurrentPlaylist();
+        NotifyPlaylistSelectionChanged();
     }
 
     private void NotifyCurrentPlaylist()
@@ -216,6 +252,16 @@ public sealed class MainViewModel : ObservableObject
         if (_services.Playlists.GetById(playlistId) == null)
         {
             return;
+        }
+
+        if (_isPlaylistBatch)
+        {
+            ClearPlaylistChecked();
+            IsPlaylistBatch = false;
+        }
+        else
+        {
+            _playlistChecked.Clear();
         }
 
         _currentPlaylistId = playlistId;
@@ -316,6 +362,292 @@ public sealed class MainViewModel : ObservableObject
         {
             ToastRequested?.Invoke("已恢复默认封面");
         }
+    }
+
+    // ------------------------------------------------------------------ 批量操作
+
+    public bool IsLibraryBatch
+    {
+        get => _isLibraryBatch;
+        private set
+        {
+            if (SetProperty(ref _isLibraryBatch, value))
+            {
+                OnPropertyChanged(nameof(LibraryBatchButtonText));
+                NotifyLibrarySelectionChanged();
+            }
+        }
+    }
+
+    public bool IsPlaylistBatch
+    {
+        get => _isPlaylistBatch;
+        private set
+        {
+            if (SetProperty(ref _isPlaylistBatch, value))
+            {
+                OnPropertyChanged(nameof(PlaylistBatchButtonText));
+                NotifyPlaylistSelectionChanged();
+            }
+        }
+    }
+
+    public string LibraryBatchButtonText => _isLibraryBatch ? "完成批量" : "批量管理";
+    public string PlaylistBatchButtonText => _isPlaylistBatch ? "完成批量" : "批量管理";
+
+    public bool HasLibraryChecked => _libraryChecked.Count > 0;
+    public bool HasPlaylistChecked => _playlistChecked.Count > 0;
+    public string LibrarySelectionSummary => $"已选 {_libraryChecked.Count} / {LibraryRows.Count} 首";
+    public string PlaylistSelectionSummary => $"已选 {_playlistChecked.Count} / {PlaylistRows.Count} 首";
+
+    public string LibrarySelectAllText =>
+        LibraryRows.Count > 0 && _libraryChecked.Count >= LibraryRows.Count ? "取消全选" : "全选";
+
+    public string PlaylistSelectAllText =>
+        PlaylistRows.Count > 0 && _playlistChecked.Count >= PlaylistRows.Count ? "取消全选" : "全选";
+
+    public void ToggleLibraryBatch()
+    {
+        ClearLibraryChecked();
+        IsLibraryBatch = !_isLibraryBatch;
+        NotifyLibrarySelectionChanged();
+    }
+
+    public void TogglePlaylistBatch()
+    {
+        ClearPlaylistChecked();
+        IsPlaylistBatch = !_isPlaylistBatch;
+        NotifyPlaylistSelectionChanged();
+    }
+
+    public void ToggleLibrarySelectAll()
+    {
+        if (!_isLibraryBatch || LibraryRows.Count == 0)
+        {
+            return;
+        }
+
+        var selectAll = _libraryChecked.Count < LibraryRows.Count;
+        _libraryChecked.Clear();
+        if (selectAll)
+        {
+            foreach (var row in LibraryRows)
+            {
+                _libraryChecked.Add(row.Track.Id);
+            }
+        }
+
+        foreach (var row in LibraryRows)
+        {
+            row.IsChecked = selectAll;
+        }
+
+        NotifyLibrarySelectionChanged();
+    }
+
+    public void TogglePlaylistSelectAll()
+    {
+        if (!_isPlaylistBatch || PlaylistRows.Count == 0)
+        {
+            return;
+        }
+
+        var selectAll = _playlistChecked.Count < PlaylistRows.Count;
+        _playlistChecked.Clear();
+        if (selectAll)
+        {
+            foreach (var row in PlaylistRows)
+            {
+                _playlistChecked.Add(row.Track.Id);
+            }
+        }
+
+        foreach (var row in PlaylistRows)
+        {
+            row.IsChecked = selectAll;
+        }
+
+        NotifyPlaylistSelectionChanged();
+    }
+
+    public IReadOnlyList<string> GetCheckedLibraryTrackIds() => _libraryChecked.ToList();
+
+    public IReadOnlyList<string> GetCheckedPlaylistTrackIds() => _playlistChecked.ToList();
+
+    public void AddCheckedLibraryTracksToPlaylist(string playlistId)
+    {
+        var ids = _libraryChecked.ToList();
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        ClearLibraryChecked();
+        AddTracksToPlaylist(playlistId, ids);
+    }
+
+    public void AddCheckedLibraryTracksToNewPlaylist()
+    {
+        var ids = _libraryChecked.ToList();
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        ClearLibraryChecked();
+        AddTracksToNewPlaylistCore(ids);
+    }
+
+    public int RemoveCheckedLibraryTracks()
+    {
+        var ids = _libraryChecked.ToList();
+        if (ids.Count == 0)
+        {
+            return 0;
+        }
+
+        ClearLibraryChecked();
+        _services.Playlists.RemoveTracksFromAll(ids);
+        var removed = _services.Library.RemoveMany(ids);
+        ToastRequested?.Invoke(removed > 0
+            ? $"已从音乐库移除 {removed} 首曲目"
+            : "所选曲目已不在音乐库中");
+        return removed;
+    }
+
+    public void AddCheckedPlaylistTracksToPlaylist(string targetPlaylistId)
+    {
+        var ids = _playlistChecked.ToList();
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        ClearPlaylistChecked();
+        AddTracksToPlaylist(targetPlaylistId, ids);
+    }
+
+    public void AddCheckedPlaylistTracksToNewPlaylist()
+    {
+        var ids = _playlistChecked.ToList();
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        ClearPlaylistChecked();
+        AddTracksToNewPlaylistCore(ids);
+    }
+
+    public int RemoveCheckedPlaylistTracks()
+    {
+        if (_currentPlaylistId == null || _playlistChecked.Count == 0)
+        {
+            return 0;
+        }
+
+        var ids = _playlistChecked.ToList();
+        var playlistId = _currentPlaylistId;
+        ClearPlaylistChecked();
+        var removed = _services.Playlists.RemoveTracks(playlistId, ids);
+        if (removed > 0)
+        {
+            ToastRequested?.Invoke($"已从播放列表移除 {removed} 首曲目");
+        }
+
+        return removed;
+    }
+
+    public bool MoveCheckedPlaylistTracks(int delta)
+    {
+        if (_currentPlaylistId == null || _playlistChecked.Count == 0)
+        {
+            return false;
+        }
+
+        var ids = _playlistChecked.ToList();
+        if (!_services.Playlists.MoveTracks(_currentPlaylistId, ids, delta))
+        {
+            ToastRequested?.Invoke(delta < 0 ? "所选曲目已在列表顶部" : "所选曲目已在列表底部");
+            return false;
+        }
+
+        // RefreshCurrentPlaylist 由 Playlists.Changed 触发并按 _playlistChecked 恢复勾选，保持选中以便连续移动。
+        ToastRequested?.Invoke(delta < 0 ? $"已上移所选 {ids.Count} 首曲目" : $"已下移所选 {ids.Count} 首曲目");
+        return true;
+    }
+
+    private void AddTracksToNewPlaylistCore(IReadOnlyList<string> trackIds)
+    {
+        var playlist = _services.Playlists.Create();
+        var added = _services.Playlists.AddTracks(playlist.Id, trackIds);
+        ToastRequested?.Invoke(added > 0
+            ? $"已创建「{playlist.Name}」并添加 {added} 首曲目"
+            : $"已创建「{playlist.Name}」");
+    }
+
+    private void ClearLibraryChecked()
+    {
+        _libraryChecked.Clear();
+        foreach (var row in LibraryRows)
+        {
+            row.IsChecked = false;
+        }
+
+        NotifyLibrarySelectionChanged();
+    }
+
+    private void ClearPlaylistChecked()
+    {
+        _playlistChecked.Clear();
+        foreach (var row in PlaylistRows)
+        {
+            row.IsChecked = false;
+        }
+
+        NotifyPlaylistSelectionChanged();
+    }
+
+    private void OnLibraryRowCheckedChanged(TrackRowViewModel row)
+    {
+        if (row.IsChecked)
+        {
+            _libraryChecked.Add(row.Track.Id);
+        }
+        else
+        {
+            _libraryChecked.Remove(row.Track.Id);
+        }
+
+        NotifyLibrarySelectionChanged();
+    }
+
+    private void OnPlaylistRowCheckedChanged(TrackRowViewModel row)
+    {
+        if (row.IsChecked)
+        {
+            _playlistChecked.Add(row.Track.Id);
+        }
+        else
+        {
+            _playlistChecked.Remove(row.Track.Id);
+        }
+
+        NotifyPlaylistSelectionChanged();
+    }
+
+    private void NotifyLibrarySelectionChanged()
+    {
+        OnPropertyChanged(nameof(HasLibraryChecked));
+        OnPropertyChanged(nameof(LibrarySelectionSummary));
+        OnPropertyChanged(nameof(LibrarySelectAllText));
+    }
+
+    private void NotifyPlaylistSelectionChanged()
+    {
+        OnPropertyChanged(nameof(HasPlaylistChecked));
+        OnPropertyChanged(nameof(PlaylistSelectionSummary));
+        OnPropertyChanged(nameof(PlaylistSelectAllText));
     }
 
     // ------------------------------------------------------------------ 播放操作

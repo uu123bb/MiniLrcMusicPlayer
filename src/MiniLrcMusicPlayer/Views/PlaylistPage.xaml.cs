@@ -161,17 +161,119 @@ public partial class PlaylistPage : UserControl
 
     private void TrackList_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
+        var source = e.OriginalSource as DependencyObject;
+        var row = FindRow(source);
+
+        if (_vm.IsPlaylistBatch)
+        {
+            if (row != null && !IsInsideCheckBox(source) && e.ClickCount == 1)
+            {
+                // 批量模式下点击行任意位置切换勾选；点在复选框上时交给复选框自身处理。
+                row.IsChecked = !row.IsChecked;
+            }
+
+            if (!IsInsideCheckBox(source))
+            {
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (e.ClickCount != 2)
         {
             return;
         }
 
         // 双击任意一行（含行内文字 / 封面）即在当前列表上下文中播放该曲目。
-        if (FindRow(e.OriginalSource as DependencyObject) is { } row)
+        if (row != null)
         {
             _vm.PlayPlaylistRow(row);
             e.Handled = true;
         }
+    }
+
+    private static bool IsInsideCheckBox(DependencyObject? source)
+    {
+        while (source != null)
+        {
+            if (source is CheckBox)
+            {
+                return true;
+            }
+
+            source = System.Windows.Media.VisualTreeHelper.GetParent(source);
+        }
+
+        return false;
+    }
+
+    // ------------------------------------------------------------------ 批量操作
+
+    private void PlaylistBatchToggle_Click(object sender, RoutedEventArgs e) => _vm.TogglePlaylistBatch();
+
+    private void PlaylistSelectAll_Click(object sender, RoutedEventArgs e) => _vm.TogglePlaylistSelectAll();
+
+    private void BatchMoveUp_Click(object sender, RoutedEventArgs e) => _vm.MoveCheckedPlaylistTracks(-1);
+
+    private void BatchMoveDown_Click(object sender, RoutedEventArgs e) => _vm.MoveCheckedPlaylistTracks(1);
+
+    private void BatchRemoveFromPlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        var count = _vm.GetCheckedPlaylistTrackIds().Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        var name = _vm.CurrentPlaylist?.Name ?? "播放列表";
+        var result = MessageBox.Show(
+            $"确定要从「{name}」移除所选的 {count} 首曲目吗？\n（不会删除音乐库中的曲目）",
+            "批量移出播放列表",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (result == MessageBoxResult.Yes)
+        {
+            _vm.RemoveCheckedPlaylistTracks();
+        }
+    }
+
+    private void BatchAddToPlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.GetCheckedPlaylistTrackIds().Count == 0 || sender is not FrameworkElement anchor)
+        {
+            return;
+        }
+
+        var currentId = _vm.CurrentPlaylist?.Id;
+        var menu = new ContextMenu
+        {
+            PlacementTarget = anchor,
+            Placement = PlacementMode.Bottom,
+        };
+
+        foreach (var item in _vm.Playlists)
+        {
+            if (item.Id == currentId)
+            {
+                continue;
+            }
+
+            var targetId = item.Id;
+            var entry = new MenuItem { Header = $"{item.Name}（{item.TrackCountText}）" };
+            entry.Click += (_, _) => _vm.AddCheckedPlaylistTracksToPlaylist(targetId);
+            menu.Items.Add(entry);
+        }
+
+        if (menu.Items.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+        }
+
+        var create = new MenuItem { Header = "新建播放列表并添加" };
+        create.Click += (_, _) => _vm.AddCheckedPlaylistTracksToNewPlaylist();
+        menu.Items.Add(create);
+        menu.IsOpen = true;
     }
 
     private static TrackRowViewModel? FindRow(DependencyObject? source)

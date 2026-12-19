@@ -222,3 +222,42 @@
   - 设置页新列表显示 1 QQ 音乐 / 2 酷狗音乐 / 3 网易云音乐；点网易云「上移」→ `settings.json ProviderOrder = ["qqmusic","netease","kugou"]`、界面行序实时更新、当前曲目重新解析后缓存由酷狗变为网易云（Netease LRC）；点「下移」→ 恢复 `["qqmusic","kugou","netease"]`、缓存回到酷狗 KRC。
   - 测试完成已还原 AppData 备份并删除临时歌词文件 / 测试目录，用户曲库与设置恢复原样。
 - **GitHub Actions**：推送后手动触发一次仅打包 workflow（`release=false`）：run [50453420455](https://github.com/uu123bb/MiniLrcMusicPlayer/actions/runs/50453420455)（提交 `631eeff`）1m2s 成功，单元测试 / 发布 / 压缩 / 上传全部通过，Release 步骤 skipped；Artifact `MiniLrcMusicPlayer-1.0.0-dev.631eeff-win-x64`（93,911,276 字节）。
+
+## 10. 迭代记录：批量操作（2026-12-19）
+
+### 需求
+
+- 音乐库与播放列表加入批量操作：批量选择曲目，批量添加到播放列表 / 从音乐库移除，批量移出播放列表、上下移动、加入其他列表。
+
+### 设计
+
+**Core**
+
+- `PlaylistService`：
+  - `RemoveTracks(playlistId, trackIds)`：按集合移除并返回数量，一次保存 / 一次 `Changed`；被移除曲目恰为封面引用时封面恢复默认；`RemoveTrack` 改为委托。
+  - `MoveTracks(playlistId, trackIds, delta)`：批量上移（delta = -1，从前向后扫描）或下移（+1，从后向前扫描），每处相邻的「已选 / 未选」交换一次，使每个选中项向相邻未选中位置移动一格——连续选中的块整体移动，边界处选中项不动；一次保存 / 一次 `Changed`，返回是否发生移动。
+  - `RemoveTracksFromAll(trackIds)`：一次性清理多首曲目在所有播放列表中的引用及封面引用；`RemoveTrackFromAll` 改为委托。
+- `LibraryService.RemoveMany(trackIds)`：倒序移除匹配曲目，记录并删除对应封面缓存文件，一次保存 / 一次 `Changed`，返回移除数量；`Remove` 改为委托。
+
+**WPF**
+
+- `TrackRowViewModel`：新增 `IsChecked` 与 `CheckedChanged` 事件。
+- `MainViewModel` 批量状态：`IsLibraryBatch` / `IsPlaylistBatch`、两个选中集合（`HashSet<string>`）、`HasLibraryChecked` / `HasPlaylistChecked`、`LibrarySelectionSummary` / `PlaylistSelectionSummary`（「已选 N / M 首」）、`LibrarySelectAllText` / `PlaylistSelectAllText`（全部选中时变「取消全选」）、按钮文字（「批量管理」/「完成批量」）；进入 / 退出批量模式清空选择；`Section` 离开对应页面、`OpenPlaylist` / 切换播放列表时退出批量模式；`SearchText` 变化时清空音乐库选择；`RefreshLibrary` / `RefreshCurrentPlaylist` 重建行时订阅行事件并按选中集合恢复勾选（批量移动后选中保持，批量操作后清空）。
+- 批量命令：`ToggleLibraryBatch` / `TogglePlaylistBatch`、`ToggleLibrarySelectAll` / `TogglePlaylistSelectAll`、`GetChecked...Ids`、`AddCheckedLibraryTracksToPlaylist` / `ToNewPlaylist`、`RemoveCheckedLibraryTracks`、`AddCheckedPlaylistTracksToPlaylist` / `ToNewPlaylist`、`RemoveCheckedPlaylistTracks`、`MoveCheckedPlaylistTracks`。
+- 界面：
+  - 两页工具栏 / 头部按钮行新增「批量管理」按钮（进入后变「完成批量」）；新增批量操作栏（音乐库在工具栏下方，播放列表在头部与表头之间），含已选计数、全选 / 取消全选、操作按钮（`IsEnabled` 绑定 `HasChecked`）与「完成」。
+  - 两个列表的 DataTemplate 首列加入复选框（批量模式显示，同时隐藏序号与当前播放图标）；表头、列表整体下移一行。
+  - `PreviewMouseLeftButtonDown`：批量模式下点击行任意位置切换勾选（点在复选框内时不拦截、交给 CheckBox 自行处理），并吞掉双击播放；退出批量后恢复双击播放与右键菜单。
+  - 批量菜单：「添加到播放列表…」列出现有列表 + 「新建播放列表并添加」；播放列表的「加入其他列表…」排除当前列表；确认型操作（批量移除 / 移出）的 MessageBox 显示数量。
+
+### 验证记录
+
+- **单元测试**：新增 `BatchOperationsTests` 8 个用例（批量移除并清理封面引用 / 保留未引用封面 / 单曲委托与边界输入、不连续上移下移、连续块整体移动、边界与无操作、多播放列表跨列表清理、音乐库批量移除与持久化及单次事件）；共享测试 77 / 77 通过。
+- **UI 实测**（真实曲库 30 首、播放列表「音」0 首；测试前备份 `%LocalAppData%\MiniLrcMusicPlayer`，测完还原）：
+  - 音乐库：点「批量管理」→ 操作栏出现（已选 0 / 30 首、全选、添加到播放列表…、从音乐库移除、完成均按预期禁用/启用），行前复选框显示且序号隐藏；点击两行 → 「已选 2 / 30 首」，两个按钮启用；点「全选」→「已选 30 / 30 首」按钮变「取消全选」；再点取消 → 0，重新勾选 2 首。
+  - 点「添加到播放列表…」→ 菜单显示「音（0 首）」与「新建播放列表并添加」；点新建 → Toast「已创建「新建播放列表」并添加 2 首曲目」，`playlists.json` 新列表含所选 2 首（「乌托邦P,星尘 - 完美的真空」「风与飞鸟」），选择清空为 0 / 30，侧边栏出现新列表。
+  - 打开新播放列表 → 头部出现「批量管理」→ 进入后显示操作栏与复选框；勾选第 1 首 → 「已选 1 / 2 首」；点「↓」→ Toast「已下移所选 1 首曲目」，顺序变为「风与飞鸟 / 完美的真空」，选中保留在移动后的第 2 行；点「↑」→ 顺序恢复，选中仍保留。
+  - 点「移出播放列表」→ 确认框「批量移出播放列表」→ 剩 1 首「风与飞鸟」，「已选 0 / 1 首」；再勾选剩余 1 首 → 点「加入其他列表…」→ 菜单只列「音（0 首）」（当前列表已排除）→ 选择后 Toast「已添加 1 首曲目到播放列表」，「音」变成 1 首；点「完成」退出批量，复选框消失、序号恢复、按钮回到「批量管理」。
+  - 音乐库：进入批量，勾选第一行，点「从音乐库移除」→ 确认框「批量移除曲目」→ 音乐库 30 → 29 首（`library.json` 首项变为「少年幻想总是诗」，播放列表中引用保持有效），列表计数与行更新。
+  - 测试后已还原 AppData 备份（30 首、播放列表「音」0 首）并删除备份目录。
+- **GitHub Actions**：（推送后触发仅打包 workflow 验证，结果补记于下方）。

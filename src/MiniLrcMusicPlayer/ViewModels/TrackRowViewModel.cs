@@ -8,6 +8,7 @@ namespace MiniLrcMusicPlayer.ViewModels;
 public sealed class TrackRowViewModel : ObservableObject
 {
     private bool _isCurrent;
+    private bool _isChecked;
 
     public TrackRowViewModel(Track track, int index = 0)
     {
@@ -33,4 +34,19 @@ public sealed class TrackRowViewModel : ObservableObject
         get => _isCurrent;
         set => SetProperty(ref _isCurrent, value);
     }
+
+    /// <summary>批量模式下的勾选状态；变化时由所属列表（音乐库 / 播放列表）维护已选集合。</summary>
+    public bool IsChecked
+    {
+        get => _isChecked;
+        set
+        {
+            if (SetProperty(ref _isChecked, value))
+            {
+                CheckedChanged?.Invoke(this);
+            }
+        }
+    }
+
+    public event Action<TrackRowViewModel>? CheckedChanged;
 }
