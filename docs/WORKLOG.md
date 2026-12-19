@@ -261,3 +261,62 @@
   - 音乐库：进入批量，勾选第一行，点「从音乐库移除」→ 确认框「批量移除曲目」→ 音乐库 30 → 29 首（`library.json` 首项变为「少年幻想总是诗」，播放列表中引用保持有效），列表计数与行更新。
   - 测试后已还原 AppData 备份（30 首、播放列表「音」0 首）并删除备份目录。
 - **GitHub Actions**：推送后触发仅打包 workflow（`release=false`）：run [50467495352](https://github.com/uu123bb/MiniLrcMusicPlayer/actions/runs/50467495352)（提交 `322c990`）1m2s 成功（测试 / 发布 / 压缩 / 上传通过，Release 步骤 skipped）；Artifact `MiniLrcMusicPlayer-1.0.0-dev.322c990-win-x64`（93,918,414 字节）。
+
+## 11. 迭代记录：单文件打包与 GitHub Latest Release 自动更新（2026-12-19）
+
+### 需求
+
+- CI 增加**单文件打包**（单 exe 自包含，跨机直接运行），与现有文件夹 zip 并存；
+- 应用增加**自动更新**：检测 GitHub Latest Release，比较版本，并按**当前应用的打包方式**决定下载哪个产物、如何替换。
+
+### 设计
+
+**Core（`Services/Updates/`，平台无关、可单测）**
+
+- `SemanticVersion`：SemVer 2.0 解析与比较（可选 `v` 前缀、预发布标识按数值 / 字典序、数字标识优先级低于字母标识、忽略 `+build`）；`1.0.0-alpha < alpha.1 < beta < rc.1 < 1.0.0`。
+- `UpdateModels`：`PackageKind`（`PortableFolder` / `SingleFile`）、`ReleaseAssetInfo`、`ReleaseInfo`、`UpdateCheckResult`、`UpdateDownloadProgress`。
+- `UpdateAssetSelector`：
+  - 命名约定：文件夹版 `MiniLrcMusicPlayer-<tag>-win-x64.zip`，单文件版 `MiniLrcMusicPlayer-<tag>-win-x64-single.exe`（tag 自动补 `v`）；
+  - 先精确匹配；未命中时按打包方式后缀兜底（`.zip` + `win-x64` / `.exe` + `win-x64` + `single` 或 `win-x64.exe`），忽略 Source code 等无关附件；找不到匹配附件时仍判定有新版本但 `Asset=null`；
+  - `Evaluate(release, kind, currentVersion)`：`latest > current` 才算更新（预发布版低于同号正式版）。
+- `GitHubReleaseClient`：`GET /repos/uu123bb/MiniLrcMusicPlayer/releases/latest`（15s 超时、404 返回 null、错误提取 GitHub `message` 转 `UpdateException`）；下载附件到 `.part` 再原子替换（30 分钟上限、按时间节流报告进度、校验 Content-Length）；读取 `SHA256SUMS.txt`。
+- `UpdateChecksums`：解析 `hash  file` / `hash *file` / CRLF，计算文件 SHA-256（小写 hex）。
+
+**WPF（`MiniLrcMusicPlayer`）**
+
+- `AppInfo`：版本读取程序集 `InformationalVersion`；打包方式检测——文件夹版输出目录存在 `MiniLrcMusicPlayer.dll`，单文件版只有 `MiniLrcMusicPlayer.exe`（不读 `Assembly.Location`，避免单文件发布的 IL3000 分析警告）。
+- 字体：`Assets/Fonts/*.otf` 由 `Content` 改为 `Resource`（嵌入程序集），`FontCatalog` 改用 `pack://application:,,,/` 的 `./Assets/Fonts/#Noto Sans SC|JP` 加载，单文件版无需外部字体文件。
+- 设置：`AppSettings.AutoCheckUpdates = true`；设置页 `SettingsViewModel.AutoCheckUpdates` / `Update`。
+- `UpdateService`（`ObservableObject`，绑定 `StatusText` / `DownloadPercent` / `ProgressVisible` / `CanCheck` / `CanInstall` / `ShowInstallButton` / `ShowReleaseButton` / `ReleaseNotes` 等）：
+  - 启动自动检查（`AutoCheckAsync`，失败只写日志）；手动 `CheckAsync`（失败显示在状态行）；发现新版本触发 `UpdateAvailable`，主窗口 Toast 提示 5 秒；
+  - `DownloadAndInstallAsync`：下载匹配附件 → 有 `SHA256SUMS.txt` 条目时校验哈希（不一致删除并中止）→ 检查安装目录可写（写探针文件）→ 暂存；单文件版复制到 `updates/staging/<tag>/MiniLrcMusicPlayer.exe`，文件夹版解压到 `payload/` 并检查存在 `MiniLrcMusicPlayer.exe`；
+  - 写入 `updates/apply-update.ps1`（仅 ASCII），以隐藏无窗口 PowerShell 启动，传入等待 PID、模式、暂存路径、目标路径、exe、清理路径、日志；返回 true 后设置页调用 `Application.Shutdown()`；
+  - 辅助脚本：轮询等待旧进程退出（最长 40 秒）→ `single` 用 `Copy-Item` 重试 30 次替换 exe；`folder` 递归覆盖安装目录所有文件 → 清理暂存与下载 → 启动 exe；全程写 `updates/update.log`；
+  - 启动时清理上次残留 `staging` 与 `*.part`；用户数据在 `%LocalAppData%\MiniLrcMusicPlayer`，与安装目录分离。
+- 设置页新增「软件更新」卡片：自动检查开关、当前版本 + 打包方式、状态 + 进度条、检查更新 / 下载并安装更新（Primary）/ 查看 Release 页面按钮、可展开的更新说明。
+- 设置页 `InstallUpdate_Click` 按打包方式显示确认文案，成功后关闭应用交由脚本替换并重启。
+
+**CI（`.github/workflows/package.yml`）**
+
+- 版本解析新增 `single` 输出：发版 `MiniLrcMusicPlayer-<tag>-win-x64-single.exe`，仅打包 `MiniLrcMusicPlayer-<semver>-dev.<sha>-win-x64-single.exe`；
+- 新增单文件发布步骤：`PublishSingleFile=true`、`IncludeNativeLibrariesForSelfExtract=true`、`EnableCompressionInSingleFile=true`、`DebugType=none`，并强制校验发布目录只有 `MiniLrcMusicPlayer.exe` 一个文件；
+- 组装步骤复制单文件 exe 重命名到 `artifacts/`，`SHA256SUMS.txt` 生成两行（zip + single.exe，LF）；Artifact 与 Release 同时上传 zip、single.exe、SHA256SUMS.txt；Release 说明与 Actions 摘要列出两种产物、各自校验值与安装/更新方式。
+
+### 遇到的问题与处理
+
+| 问题 | 原因 | 处理 |
+| --- | --- | --- |
+| 设置页打开时启动失败：`DownloadPercent` 只读却被双向绑定 | `ProgressBar.Value` 默认 `TwoWay` | 绑定显式 `Mode=OneWay`（`IsIndeterminate` 同样显式 OneWay） |
+| 单文件发布时编译警告 IL3000（`Assembly.Location` 恒为空） | 分析器针对单文件发布提示 | 改用 `<BaseDirectory>\MiniLrcMusicPlayer.dll` 是否存在判定打包方式，无警告 |
+| 单文件版字体无法依赖磁盘 `Assets/Fonts` | 单文件只打包一个 exe，内容文件不会随 exe 保留 | OTF 改为 `Resource`，按 WPF pack URI 加载（文件夹版与单文件版一致） |
+| 更新时运行中的 exe / dll 被占用无法覆盖 | Windows 锁定正在运行的可执行文件与已加载程序集 | 后台 PowerShell 脚本等待旧进程退出后再复制，成功后重启；单文件替换失败重试 30 次 |
+
+### 验证记录
+
+- **单元测试**：`dotnet test` 97 / 97 通过（原 77 + 新增 `UpdateTests` 20：SemVer 排序与解析、预发布、附件选择 / 兜底 / 无关附件忽略、版本比较与无匹配附件、`SHA256SUMS` 解析与 SHA-256 计算、GitHub 响应解析与请求头、404 / 403 错误消息、下载进度 / HTTP 失败清理 / 校验文件读取）。
+- **单文件发布**：本地 `dotnet publish`（`PublishSingleFile` 等参数同 CI）输出目录仅 `MiniLrcMusicPlayer.exe` 一个文件，约 92.7 MB（97,209,050 字节），无编译警告。
+- **运行时烟测**（测试前备份 `%LocalAppData%\MiniLrcMusicPlayer`，测完还原）：
+  - 文件夹版与单文件版启动日志均为 `字体加载完成：SC=True JP=True Loaded=True`；`UpdateService` 日志分别识别为「文件夹版（zip）」与「单文件版」；
+  - 启动自动检查命中 GitHub Latest Release `v1.0.1`：文件夹版匹配到 `MiniLrcMusicPlayer-v1.0.1-win-x64.zip`；单文件版因该 Release 尚无单文件附件，判定有更新但 `Asset=无`，设置页提示手动前往 Release；主窗口 Toast/Cancel 路径不阻塞启动；
+  - **端到端文件夹版更新**（临时测试入口，验证后已移除）：在 `.workbuddy/update-test-app` 运行版本 1.0.0 → 检查发现 v1.0.1 → 下载 94 MB zip → SHA-256 校验通过 → 解压暂存 → 退出后脚本等待进程结束 → 覆盖 271 个文件 → 清理暂存与下载 → 自动重启；`updates/update.log` 记录 `helper started` / `folder updated: 271 files` / `app restarted (success=True)`，新进程日志显示 v1.0.1 启动成功，安装目录出现 `README.md`、`release-notes.md`、`docs/WORKLOG.md` 等发布文件；
+  - 测试结束后已还原 AppData 备份并删除临时测试目录与测试入口代码。
