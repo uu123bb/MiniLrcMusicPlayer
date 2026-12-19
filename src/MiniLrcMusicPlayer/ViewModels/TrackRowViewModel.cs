@@ -1,0 +1,36 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using MiniLrcMusicPlayer.Converters;
+using MiniLrcMusicPlayer.Core.Models;
+
+namespace MiniLrcMusicPlayer.ViewModels;
+
+/// <summary>曲目列表中的一行（音乐库 / 播放列表通用）。</summary>
+public sealed class TrackRowViewModel : ObservableObject
+{
+    private bool _isCurrent;
+
+    public TrackRowViewModel(Track track, int index = 0)
+    {
+        Track = track;
+        Index = index;
+    }
+
+    public Track Track { get; }
+
+    /// <summary>在所属上下文中的序号（从 1 开始；0 表示不显示序号）。</summary>
+    public int Index { get; }
+
+    public string IndexText => Index > 0 ? Index.ToString("00") : string.Empty;
+
+    public string Title => Track.DisplayTitle;
+    public string Artist => Track.DisplayArtist;
+    public string Album => Track.DisplayAlbum;
+    public string DurationText => TimeToTextConverter.Format(Track.Duration);
+    public string? CoverPath => Track.CoverPath;
+
+    public bool IsCurrent
+    {
+        get => _isCurrent;
+        set => SetProperty(ref _isCurrent, value);
+    }
+}

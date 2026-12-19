@@ -1,0 +1,159 @@
+<UserControl x:Class="MiniLrcMusicPlayer.Views.LibraryPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <UserControl.Resources>
+        <DataTemplate x:Key="LibraryTrackTemplate">
+            <Grid>
+                <Grid.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="播放" Click="RowMenu_Play_Click" />
+                        <MenuItem Header="添加到播放列表" Click="RowMenu_AddToPlaylist_Click" />
+                        <Separator />
+                        <MenuItem Header="从音乐库移除" Click="RowMenu_RemoveFromLibrary_Click" />
+                    </ContextMenu>
+                </Grid.ContextMenu>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="40" />
+                    <ColumnDefinition Width="48" />
+                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="1.3*" />
+                    <ColumnDefinition Width="1.2*" />
+                    <ColumnDefinition Width="56" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Left">
+                    <TextBlock Text="{Binding IndexText}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <ui:SymbolIcon Symbol="Play24" FontSize="14" Foreground="{DynamicResource AccentFillColorDefaultBrush}" HorizontalAlignment="Left">
+                        <ui:SymbolIcon.Style>
+                            <Style TargetType="{x:Type ui:SymbolIcon}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ui:SymbolIcon.Style>
+                    </ui:SymbolIcon>
+                </Grid>
+
+                <Grid Grid.Column="1" Width="34" Height="34" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <Border CornerRadius="5" Background="{StaticResource CoverPlaceholderBrush}" />
+                    <Border CornerRadius="5">
+                        <Border.Background>
+                            <ImageBrush ImageSource="{Binding CoverPath, Converter={StaticResource PathToImage}}" Stretch="UniformToFill" />
+                        </Border.Background>
+                    </Border>
+                </Grid>
+
+                <TextBlock Grid.Column="2" Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                <TextBlock Grid.Column="3" Text="{Binding Artist}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="4" Text="{Binding Album}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="5" Text="{Binding DurationText}" VerticalAlignment="Center" HorizontalAlignment="Right"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="28,18,24,10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题 -->
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="音乐库" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock Text="{Binding LibraryCountText}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
+        </StackPanel>
+
+        <!-- 工具栏 -->
+        <Grid Grid.Row="1" Margin="0,16,0,0">
+            <ui:TextBox x:Name="SearchBox" Width="280" HorizontalAlignment="Left"
+                        PlaceholderText="搜索标题、歌手或专辑"
+                        Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                        ClearButtonEnabled="True" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <ui:Button Click="PlayAll_Click" Margin="0,0,8,0" Padding="12,6">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="Play24" FontSize="15" Margin="0,0,7,0" />
+                        <TextBlock Text="播放全部" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ui:Button>
+                <ui:Button Click="AddFolder_Click" Margin="0,0,8,0" Padding="12,6">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="FolderAdd24" FontSize="15" Margin="0,0,7,0" />
+                        <TextBlock Text="添加文件夹" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ui:Button>
+                <ui:Button Click="AddFiles_Click" Appearance="Primary" Padding="12,6">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="DocumentAdd24" FontSize="15" Margin="0,0,7,0" />
+                        <TextBlock Text="添加文件" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ui:Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- 列表表头 -->
+        <Grid Grid.Row="2" Margin="10,14,22,4" Height="26">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="40" />
+                <ColumnDefinition Width="48" />
+                <ColumnDefinition Width="2*" />
+                <ColumnDefinition Width="1.3*" />
+                <ColumnDefinition Width="1.2*" />
+                <ColumnDefinition Width="56" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="2" Text="标题" Style="{StaticResource ColumnHeaderTextStyle}" />
+            <TextBlock Grid.Column="3" Text="歌手" Style="{StaticResource ColumnHeaderTextStyle}" />
+            <TextBlock Grid.Column="4" Text="专辑" Style="{StaticResource ColumnHeaderTextStyle}" />
+            <TextBlock Grid.Column="5" Text="时长" Style="{StaticResource ColumnHeaderTextStyle}" HorizontalAlignment="Right" />
+        </Grid>
+
+        <!-- 曲目列表 -->
+        <ListBox x:Name="TrackList" Grid.Row="3" Style="{StaticResource TrackListBoxStyle}"
+                 ItemsSource="{Binding LibraryRows}" ItemTemplate="{StaticResource LibraryTrackTemplate}"
+                 PreviewMouseLeftButtonDown="TrackList_PreviewMouseLeftButtonDown" SelectionMode="Single" />
+
+        <!-- 空状态 -->
+        <StackPanel Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Visibility="{Binding LibraryIsEmpty, Converter={StaticResource BoolToVis}}">
+            <ui:SymbolIcon Symbol="Library24" FontSize="44" Foreground="{DynamicResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="音乐库还是空的" FontSize="18" FontWeight="SemiBold" Margin="0,14,0,0" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="支持 MP3 / FLAC / WAV / M4A / AAC / WMA / OGG 等本地音频" FontSize="13" Margin="0,6,0,0"
+                       HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
+                <ui:Button Click="AddFiles_Click" Appearance="Primary" Margin="0,0,8,0" Padding="14,7">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="DocumentAdd24" FontSize="15" Margin="0,0,7,0" />
+                        <TextBlock Text="添加文件" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ui:Button>
+                <ui:Button Click="AddFolder_Click" Padding="14,7">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="FolderAdd24" FontSize="15" Margin="0,0,7,0" />
+                        <TextBlock Text="添加文件夹" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ui:Button>
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</UserControl>

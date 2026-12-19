@@ -24,3 +24,6 @@ Desktop.ini
 
 # Local app data / logs produced while debugging
 *.log
+
+# WorkBuddy project data
+.workbuddy/

@@ -1,0 +1,145 @@
+# MiniLrcMusicPlayer
+
+一个用 **C# / .NET 10 + WPF + WPF-UI（Fluent Design）** 编写的本地音频播放器：
+自带逐行 / 逐字歌词、翻译、罗马音与振假名（Ruby）注音，接入 **Windows SMTC** 与硬件媒体键，支持 **ClassLink（ClassIsland 插件）** 桌面歌词推送，以及可自定义封面的播放列表与置顶小窗。
+
+![正在播放](docs/images/now-playing.png)
+
+| 音乐库 | 桌面小窗 | 设置 |
+| --- | --- | --- |
+| ![音乐库](docs/images/library.png) | ![小窗](docs/images/mini-window.png) | ![设置](docs/images/settings.png) |
+
+## 功能特性
+
+- **本地音乐库**：添加文件 / 文件夹（递归扫描），读取标题、歌手、专辑、时长、封面与内嵌歌词；支持搜索过滤。
+- **FluentUI 界面**：WPF-UI 4（Mica / Acrylic 背景、圆角、Fluent 控件、深色 / 浅色 / 跟随系统主题）。
+- **Noto Sans 字体**：随应用分发 Noto Sans SC 与 Noto Sans JP，无需在系统安装。歌词每一行自动判定语言——**日文行（含假名或带注音）使用 Noto Sans JP，其余使用 Noto Sans SC**。
+- **歌词获取优先级**：`音频文件内嵌标签` → `同名 LRC / QRC / KRC 文件` → `在线获取（带本地缓存）`；都获取不到时**不显示歌词**。
+- **多格式歌词解析**
+  - LRC：多种时间戳写法、`[offset]`、一行多时间戳、增强型 LRC 行内逐字标签 `<mm:ss.xx>`；GB18030 回落解码。
+  - QRC（QQ 音乐）：逐字同步 + 翻译 + 罗马音 + `[kana:...]` 振假名（Ruby）。
+  - KRC（酷狗）：逐字同步 + `[language:...]` 翻译 / 罗马音 + `[kana:...]` 振假名。
+- **Ruby 注音**：按「基字符覆盖数校验和」对齐整首 `[kana]` 载荷（汉字各算一个、连续数字串整体算一个，容错两种口径），无法对齐时宁可不显示也不错位；注音绘制在基字符正上方。
+- **在线歌词**：QQ 音乐（优先 QRC，失败回退 LRC）、酷狗音乐（KRC）、网易云音乐（LRC + 翻译）。多候选打分（标题 / 歌手 / 专辑 / 时长 / 版本词），过滤「纯音乐，请欣赏」占位歌词，结果缓存到本地供离线复用。
+- **Windows SMTC**：系统媒体浮层显示封面、曲名、歌手、专辑与时间轴进度；通过 `MediaPlaybackCommandManager` 响应硬件媒体键（播放 / 暂停 / 上一首 / 下一首），窗口在前台时媒体键另有兜底处理。
+- **ClassLink 上报**：作为客户端向本机 ClassIsland 的 ClassLink 插件推送曲目、封面、歌词（逐字 / 翻译 / 罗马音 / Ruby）与播放进度，按协议实现 `/v1/state`、`/v1/anchor`、`/v1/cover`、`/v1/heartbeat` 与单调递增的修订号。
+- **小窗模式**：置顶（可切换）、无边框可拖动 / 缩放，显示封面、曲名、歌手、当前歌词与翻译、时间轴；`Ctrl+M` 或播放栏按钮切换，双击小窗或关闭返回主窗口。
+- **播放模式**：
+  - 顺序播放：按列表顺序播放，播完最后一首停止；
+  - 列表循环：播完最后一首回到第一首；
+  - 单曲循环：重复当前曲目；
+  - 随机播放（伪随机）：每轮 Fisher–Yates 洗牌，一轮内不重复，跨轮避免与上一首重复；
+  - 权重随机（权重伪真随机）：每轮按权重无放回抽样（A-Res 指数竞赛键 `ln(u)/w`），每播放一次权重衰减、提前切歌额外衰减，全部走低时整体放大，越常听 / 刚听过的曲目越不容易被抽中。
+- **播放列表**：新建、重命名、删除，添加 / 移除 / 上下移动曲目；**自定义封面**——选择本地图片，或选用列表内某一首曲目的封面，也可以恢复默认渐变占位封面。
+
+## 快速开始
+
+环境要求：Windows 10 1809+（x64）、[.NET 10 SDK](https://dotnet.microsoft.com/)（含 Windows SDK 投影，构建 WPF 项目时会自动还原 NuGet 包）。
+
+```powershell
+# 还原、构建
+dotnet build MiniLrcMusicPlayer.slnx -c Release
+
+# 运行界面
+dotnet run --project src/MiniLrcMusicPlayer/MiniLrcMusicPlayer.csproj -c Release
+
+# 运行单元测试（40 个）
+dotnet test tests/MiniLrcMusicPlayer.Tests/MiniLrcMusicPlayer.Tests.csproj
+```
+
+首次启动后进入「音乐库」→「添加文件」或「添加文件夹」导入本地音频（MP3 / FLAC / WAV / M4A / AAC / WMA / OGG / OPUS / AIFF）。
+
+## 使用说明
+
+### 快捷键
+
+| 按键 | 功能 |
+| --- | --- |
+| `空格` | 播放 / 暂停 |
+| `Ctrl + ←` / `Ctrl + →` | 上一首 / 下一首 |
+| `Ctrl + M` | 切换小窗模式 |
+| 硬件媒体键 | 播放 / 暂停、上一首、下一首（通过 SMTC；窗口在前台时也有按键兜底） |
+| 小窗内双击 | 返回主窗口 |
+
+### 歌词是怎么来的
+
+1. **音频内嵌标签**：ID3v2 `SYLT`（优先）/ `USLT`、FLAC / OGG 的 Vorbis Comment `LYRICS`、MP4 `©lyr` 等（由 TagLib# 统一读取）。
+2. **同名歌词文件**：与音频同目录、同名的 `.lrc`（优先）→ `.qrc` → `.krc`；支持 BOM / UTF-8 / GB18030，QRC 的 hex 密文或 XML 包裹、KRC 的 Base64 密文会先解密。
+3. **在线获取**（可在设置中关闭或按来源开关）：按 `QQ 音乐 → 酷狗音乐 → 网易云音乐` 顺序尝试，成功后缓存到 `%LocalAppData%\MiniLrcMusicPlayer\lyrics-cache\`。
+4. 以上都没有 → 主界面与小窗都不显示歌词（显示「这首歌暂时没有歌词」提示）。
+
+歌词与翻译的渲染：主界面与桌面小窗共用 `Controls/LyricsLineView` 控件，逐字 / 整行文本、Ruby 注音、翻译（中文）、罗马音均按可用宽度自动换行；当前行高亮加粗并平滑滚动到视图中央。
+
+### 播放列表封面
+
+- 点击播放列表封面（或曲目右键菜单「用此曲目封面作为播放列表封面」）：
+  - **选择图片…**：复制到 `%LocalAppData%\MiniLrcMusicPlayer\playlist-covers\` 并立即生效；
+  - **使用列表内曲目的封面…**：从列表曲目中挑选一首（弹出带封面的选择对话框），封面随该曲目封面变化；
+  - **恢复默认封面**：回到渐变占位图。
+
+### ClassLink（ClassIsland）集成
+
+1. 在 ClassIsland 2.x 中安装并启用 [ClassLink 插件](https://github.com/laoshuikaixue/ClassLink-ClassIsland)（默认监听 `127.0.0.1:38973`），在插件设置页生成连接令牌。
+2. 打开本应用「设置 → ClassLink」，粘贴令牌并启用上报（主机默认 `127.0.0.1`，端口默认 `38973`）。
+3. 状态栏会显示「已连接 · 127.0.0.1:38973」或具体失败原因；ClassIsland 主界面的「ClassLink 歌词」「ClassLink 正在播放」组件即可显示本播放器推送的内容。
+
+推送内容遵循 ClassLink v1 协议：
+
+| 端点 | 说明 |
+| --- | --- |
+| `POST /v1/state` | 曲目（标题、歌手、专辑、时长）、歌词（`none` / `loading` / `ready`，行内 `words[]` 逐字时间、`translatedLyric`、`romanLyric`、`word.ruby[]` 注音）、播放状态、封面元数据（revision / sha256 / mimeType） |
+| `POST /v1/cover?...` | 服务端响应 `coverRequired=true` 时上传封面二进制（jpeg / png / webp），query 带 `protocolVersion / startedAtUnixMs / revision / instanceId / trackKey / hash` |
+| `POST /v1/anchor` | 播放中每秒一次的时间锚点（`sequence` 单调递增，`positionMs / state / speed / lyricOffsetMs / sentAtUnixMs`）；拖动进度、暂停 / 继续时立即发送 |
+| `POST /v1/heartbeat` | 每 5 秒一次心跳（插件 22 秒无消息即判定断开） |
+
+所有请求带 `Authorization: Bearer <令牌>`；`stateRevision`、`trackRevision`、每段歌词的 `revision` 与封面 `revision` 均单调递增。LRC 行级歌词会以「整行作为单个 word」上报（ClassLink 端据此做整行扫光），QRC / KRC 逐字歌词则上报逐字时间与分配给对应 word 的 Ruby 注音。
+
+### 小窗
+
+- 播放栏右侧按钮或 `Ctrl+M` 进入小窗：主窗口隐藏，小窗显示封面、曲名、歌手、当前歌词（含 Ruby）与翻译、进度条与时间；按钮可上一首 / 播放暂停 / 下一首 / 切换置顶 / 返回主窗口。
+- 小窗可拖动、右下角可缩放，位置、大小与置顶状态会保存；再次启动时恢复。
+
+## 项目结构
+
+```text
+MiniLrcMusicPlayer.slnx
+├─ src/
+│  ├─ MiniLrcMusicPlayer.Core/            # 平台无关核心库（net10.0，可单独测试）
+│  │  ├─ Models/                          # Track、Playlist、Lyrics（行/字/Ruby/文档）、设置、播放模式、统计
+│  │  └─ Services/
+│  │     ├─ LibraryService / PlaylistService / SettingsService / MetadataService
+│  │     ├─ Lyrics/                       # 解析器（LRC/QRC/KRC、[kana] Ruby）、加解密、打分、缓存、调度
+│  │     │  ├─ Providers/                 # QQ 音乐、酷狗、网易云
+│  │     │  ├─ Parsers/                   # LrcParser、QrcParser、KrcParser、KanaRubyParser、SecondaryLyricsMerger
+│  │     │  └─ Crypto/                    # QqDes、QrcDecrypter、KrcDecrypter、ZlibText
+│  │     ├─ Playback/                     # PlaybackQueue（5 种模式）、PlaybackStatsService（权重）
+│  │     └─ ClassLink/                    # 协议 DTO、载荷构建、ClassLinkReporter（状态/锚点/心跳/封面上报）
+│  └─ MiniLrcMusicPlayer/                 # WPF 应用（net10.0-windows10.0.19041.0）
+│     ├─ Assets/Fonts/                    # Noto Sans SC / JP（Regular + Bold）
+│     ├─ Controls/                        # LyricsLineView（Ruby/翻译/换行/字体切换）、LyricsView（高亮滚动）
+│     ├─ Services/                        # AudioPlayerService（WinRT MediaPlayer + SMTC）、PlaybackService、字体/封面加载
+│     ├─ ViewModels/                      # MainViewModel、SettingsViewModel、行/播放列表条目
+│     └─ Views/                           # MainWindow、MiniWindow、四个页面、选择/输入对话框
+├─ tests/MiniLrcMusicPlayer.Tests/        # xUnit：歌词解析/加解密/优先级/队列与权重随机/ClassLink
+└─ docs/
+   ├─ WORKLOG.md                          # 开发工作笔记（调研、决策、问题与验证记录）
+   └─ images/                             # README 截图
+```
+
+## 设计要点
+
+- **Core 与 UI 分离**：歌词解析、加解密、在线来源、队列与权重随机、ClassLink 协议全部位于 `MiniLrcMusicPlayer.Core`，不依赖 WPF，方便单元测试。
+- **播放引擎**：使用 WinRT `Windows.Media.Playback.MediaPlayer`（通过 `net10.0-windows10.0.19041.0` 的 CsWinRT 投影直接调用），同时天然接入 SMTC；`PlaybackService` 用 50ms UI 定时器同步位置、歌词高亮与 SMTC 时间轴。
+- **歌词调度**：`LyricsService.ResolveAsync` 严格按优先级取第一份可解析出非空行的歌词；在线部分每个来源 8 秒超时，失败自动尝试下一个来源。
+- **歌词解析**：解析器输出原始行 → 按时间戳合并翻译 / 罗马音时间轴（±200ms 容差）→ 规范化（排序、补全行 / 字结束时间、丢弃空行、最后一行兜底时长）。
+- **ClassLink 上报器**：后台循环 + 信号唤醒；只有状态被接受后才发送锚点 / 心跳，任何一步失败自动回到「重发完整状态」的重连流程。
+
+## 已知限制
+
+- 在线歌词来源为第三方平台的非官方 Web 接口，可能因平台调整而失效或被限流；可在设置中切换来源或关闭在线搜索。当前未实现 TTML / AMLL 歌词源与对唱 / 背景人声标记（`IsBG` / `IsDuet` 恒为 false）。
+- 音频解码能力取决于 Windows 媒体基础（Media Foundation）与本机已安装的解码器。
+- LRC 行级歌词不包含逐字时间，主界面按行高亮；逐字扫光效果只对 QRC / KRC / 增强型 LRC 生效（ClassLink 端 LRC 会以整行扫光呈现）。
+
+## 许可
+
+本项目代码基于 [MIT License](LICENSE)。第三方组件、字体与协议参考见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

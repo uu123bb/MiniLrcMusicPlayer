@@ -1,0 +1,122 @@
+# 开发工作笔记 · 2026-12-19
+
+> 项目：MiniLrcMusicPlayer（本地音频播放器 · C# / .NET 10 · WPF + WPF-UI · Noto Sans SC/JP · SMTC · ClassLink）
+> 目标：按需求从零实现播放器、歌词管线（含 Ruby 注音与字体切换）、SMTC 与媒体键、ClassLink 上报、小窗、播放模式、播放列表与自定义封面；初始化本地 git 仓库并创建 GitHub 远程仓库同步本笔记。
+
+## 1. 需求拆解
+
+| 模块 | 要点 | 落地 |
+| --- | --- | --- |
+| 技术栈 | C# .NET、FluentUI、Noto Sans SC / JP、Fluent Design | .NET 10 + WPF + WPF-UI 4.3.0；Noto Sans 四个 OTF 随应用分发 |
+| SMTC | 封面、歌手、曲名、时间 + 媒体键 | WinRT `MediaPlayer` + `SystemMediaTransportControls` + `MediaPlaybackCommandManager`，每秒更新 `TimelineProperties` |
+| ClassLink | 兼容 laoshuikaixue/ClassLink-ClassIsland | 自实现 v1 客户端：state / anchor / cover / heartbeat |
+| 小窗 | 封面、曲名、歌词与翻译、时间轴 | `MiniWindow`：无边框置顶可拖动缩放，复用 `LyricsLineView` |
+| 歌词优先级 | 内嵌标签 > 同名 LRC > 在线（参考 MediaIsland）；拿不到不显示 | `LyricsService` 严格按序；在线 QQ（QRC→LRC）/酷狗（KRC）/网易云（LRC）+ 本地缓存 |
+| Ruby 与字体 | 日文行 Noto Sans JP、其余 Noto Sans SC；支持 [kana] 振假名 | `KanaRubyParser` 校验和对齐 → `LyricRubySpan` → `LyricsLineView` 绘制在基字符上方 |
+| 播放模式 | 顺序、循环、随机（伪随机 + 权重伪真随机） | `PlaybackQueue` 5 模式；权重用 A-Res 无放回抽样 + `PlaybackStatsService` 衰减 |
+| 播放列表 | 创建、自定义封面（图片或列表内曲目封面） | `PlaylistService` + `PlaylistPage` + 封面 ContextMenu / 选择对话框 |
+| 仓库 | 本地 init + 远程 `uu123bb/MiniLrcMusicPlayer` + 同步笔记 | git + gh；本文件随仓库推送 |
+
+## 2. 调研记录
+
+### 2.1 ClassLink v1 协议（laoshuikaixue/ClassLink-ClassIsland）
+
+阅读插件源码（`Protocol/ClassLinkMessages.cs`、`Services/ClassLinkServer.cs`、`Services/ClassLinkStateService.cs`、`Controls/ClassLinkPresenter.cs`、`Controls/WordLyricsText.cs`）后确认：**播放器是 HTTP 客户端，ClassIsland 插件是服务端**，默认 `http://127.0.0.1:38973`。
+
+- 鉴权：`Authorization: Bearer <token>`，token 由插件设置页生成（64 位 hex），错误返回 401 `invalid_token`。
+- `POST /v1/state`（JSON，≤4MB）：`protocolVersion=1`、`instanceId`、`startedAtUnixMs`、`appId/appName/connectorName/connectorVersion/appVersion`、`stateRevision`、`trackRevision`、`trackKey`、`track{id,source,title,artists[{name}],album{name},duration}`、`lyrics{status,revision,source,format,platform,lines[]}`、`playback{positionMs,state,speed,lyricOffsetMs,sentAtUnixMs}`、`cover{revision,hash,mimeType}`。
+  - `stateRevision` 必须非递减；等于上次值时服务端只当心跳刷新（不更新内容）→ 客户端每次重发都必须递增。
+  - `trackKey` 变化时插件清空封面，并在响应里返回 `coverRequired=true`。
+  - 响应：`200 {"message":"ok","coverRequired":bool}`；冲突 `409 stale_or_invalid`。
+- `POST /v1/anchor`：`sequence` 单调递增（跨曲目不重置），`trackKey` 必须等于当前曲目；插件用它 + 客户端上报的 `positionMs` + 本机 tick 做进度外推。
+- `POST /v1/heartbeat`：每 5s；插件 22s 无消息判离线。
+- `POST /v1/cover?protocolVersion=1&startedAtUnixMs=&revision=&instanceId=&trackKey=&hash=`：Content-Type 仅接受 `image/jpeg` / `image/png` / `image/webp`，≤2MB，hash 必须与 state 中一致。
+- 歌词行结构（`LyricLineMessage`）：`words[{startTime,endTime,word,romanWord?,ruby?[{startTime,endTime,word}]}]`、`translatedLyric`、`romanLyric`、`startTime`、`endTime`、`isBG`、`isDuet`；时间单位均为毫秒。`status` 为 `none` / `loading` / `ready`；`format` 小写（`lrc` / `qrc` / `krc` / `ttml`）。`LyricsLineSelector` 用「行开始 ≤ 位置 < 行结束」判断当前行，未开始时显示「♪」，因此每行 `endTime` 必须大于 `startTime`。
+- 多实例：插件以 `startedAtUnixMs` 最新且未过期的实例为活动源；重连需要等旧实例 22s 超时或时间戳更新。
+
+### 2.2 MediaIsland 歌词实现（bywhite0/MediaIsland，AGPL-3.0）
+
+只参考思路与第三方接口调用方式，代码全部独立编写：
+
+- 来源顺序：AMLL TTML（默认关）、QQ 音乐（逐字优先）、酷狗、网易云；每个来源搜索候选 → 打分 → 依次尝试最佳候选，校验解析出非空行且不是「纯音乐，请欣赏」占位歌词。
+- 候选打分（`LyricsCandidateScorer`）：标题精确 +80 / 包含 +45 / 不匹配 -70；歌手匹配 +35 或 +22；专辑 +20 / +12；时长差 ≤2s +45、≤5s +35、≤10s +25、≤20s +10、≤45s -10、更远 -35；Live/Remix 等版本词不一致 -25；合格线：有时长 80、无时长 60。
+- 查询词：`标题 - 歌手`、`标题 歌手`、`歌手 - 标题 专辑`、`标题 专辑`、`标题`，依次尝试直到出现合格候选。
+- 在线接口：
+  - 网易云：`/api/search/get/web?s=&type=1&limit=10` → `/api/song/lyric?id=&lv=-1&kv=-1&tv=-1`（`lrc.lyric` + `tlyric.lyric`）。
+  - QQ：搜索（`musicu.fcg` / 兼容接口）→ `lyric_download.fcg`（`version=15&miniversion=82&lrctype=4&musicid=`，XML 里 `content/contentts/contentroma` 为 hex 密文/明文）→ QRC 解密；回退 `fcg_query_lyric_new.fcg?songmid=`（LRC + trans）。
+  - 酷狗：`songsearch.kugou.com/song_search_v2` → `lyrics.kugou.com/search` → `lyrics.kugou.com/download?...&fmt=krc`（Base64 密文 KRC）。
+- QRC：`[行开始ms,行时长ms]字(开始ms,时长ms)...`，`[kana:...]` 整首注音流；KRC：`[行开始ms,行时长ms]<相对偏移ms,时长ms,0>字...`，`[language:base64]` 为 JSON（type=1 翻译、type=0 罗马音），`[kana:...]` 同上。
+- 翻译 / 罗马音作为第二条时间轴，按时间戳（±200ms）合并到主歌词行，而不是按行号。
+- `[kana]` 载荷：每个 token 为一个数字覆盖数（0-9）+ 读音（其中的 `(开始,时长)` 片段剔除）；需要按「基字符覆盖总数 == 全文基字符数」判定生成端口径（汉字各 1；连续数字串整体算 1 或逐字算 1；々〆 算或不算，共 4 种候选），全部不吻合则放弃注音避免错位。
+
+### 2.3 技术选型验证
+
+- 环境：.NET SDK 10.0.403 / 9.0.321、git 2.56、gh 2.103.3（已登录 `uu123bb`，repo 权限），NuGet 走 `nuget.azure.cn` 镜像。
+- WPF-UI 4.3.0 包内同时有 `net10.0-windows7.0` 程序集（依赖 `WPF-UI.Abstractions`），可用。
+- 原型（`/tmp/proto`）：`net10.0-windows10.0.19041.0` + `UseWPF`，`new MediaPlayer()` → `CommandManager.IsEnabled = true` → `player.SystemMediaTransportControls` 可直接拿到并可设置 `DisplayUpdater`；播放 WAV、暂停、跳转、`PlaybackSession.Position` 精度均正常 → 选定 **WinRT MediaPlayer** 作为播放引擎（SMTC/媒体键天然一体），不再引入 NAudio。
+- 字体：下载 `notofonts/noto-cjk` 的 `Sans/SubsetOTF/{SC,JP}` Regular + Bold 四个 OTF（约 26MB），以 Content 复制到输出目录，运行时 `new FontFamily(baseUri, "./#Noto Sans SC")`；启动日志确认 `SC=True JP=True Loaded=True`。
+- `TagLibSharp 2.3.0`：`Tag.Lyrics` 可覆盖 USLT / Vorbis LYRICS / MP4 ©lyr；ID3v2 `Tag.GetFrames<SynchronisedLyricsFrame>()` 读取 SYLT（`SynchedText.Time` 毫秒 + `Text`）；`Tag.Pictures` 读封面。
+
+## 3. 实现过程
+
+1. **Core 类库**（`src/MiniLrcMusicPlayer.Core`，net10.0）：模型、TagLib 元数据、本地 / 同名文件读取、LRC/QRC/KRC 解析、`KanaRubyParser`、`QqDes`+`QrcDecrypter`、`KrcDecrypter`、`LyricsNormalizer`、`LyricsDocumentBuilder`、候选打分与三个在线来源、缓存、`LyricsService`、`PlaybackQueue`、`PlaybackStatsService`、ClassLink DTO / 载荷构建 / `ClassLinkReporter`、`LibraryService`、`PlaylistService`、`SettingsService`。
+2. **测试工程**（xUnit，40 个用例）：LRC 时间戳 / offset / 增强 LRC；QRC 逐字 + kana Ruby（含 `(start,dur)` 剥离、校验和不符放弃、数字串算一个基字符）；KRC 逐字 + language 块 + 解密回环；XML `LyricContent` 提取；规范化补全结束时间；翻译按时间戳合并；日文判定；歌词优先级（内嵌 > 同名 > 缓存 > 在线，GBK/QRC/KRC 本地文件，来源顺序与开关）；播放队列（顺序 / 循环 / 单曲 / 洗牌每轮不重不漏与跨轮边界、历史回退、权重首曲分布 4000 次抽样落在 0.56–0.64、模式切换保持当前曲）；统计衰减 / 阈值放大 / 持久化；ClassLink 载荷（LRC 整行 word、QRC Ruby 分配到字、播放状态与偏移）；ClassLinkReporter 用本地 `HttpListener` 模拟插件完成 state → cover → anchor → heartbeat 全链路与令牌纠错恢复。
+3. **WPF 应用**（`src/MiniLrcMusicPlayer`）：`AppServices` 组合根、`AudioPlayerService`、`PlaybackService`、`FontCatalog`、`CoverLoader`、`Converters`、`LyricsLineView`（FormattedText 布局：ruby 行 + 基字符行、自动换行、翻译 / 罗马音换行居中 / 左对齐、活动行加粗）、`LyricsView`（虚拟化无关 ~100 行、双阈值高亮、DP + DoubleAnimation 平滑滚动）、`MainWindow`（TitleBar + 侧边栏 + 四页切换 + 底部播放栏 + Toast）、`NowPlayingPage`（模糊封面背景、封面卡、来源徽标、歌词 / 加载 / 无歌词 / 空状态）、`LibraryPage` / `PlaylistPage`（自定义行模板、右键菜单、双击播放、添加 / 移除 / 上下移、封面向导）、`SettingsPage`、`TrackPickerDialog`、`TextInputDialog`、`MiniWindow`。
+4. **图标**：用 Python 生成 256×256 渐变 + 音符的 PNG-in-ICO（`Assets/App.ico`）作为应用图标。
+
+## 4. 遇到的问题与解决
+
+| 问题 | 原因 | 解决 |
+| --- | --- | --- |
+| QQ 歌词一直回退到 LRC | ① `musicu.fcg` 的 `DoSearchForQQMusicDesktop` 返回 `code 2001` 空列表，`search_for_qq_cp` 返回 HTTP 500；② QRC 解密结果全为 null | ① 改用 `c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&w=&n=10&p=1&cr=1&new_json=1`（返回完整 id/mid/interval/singer/album），`musicu.fcg` 仅作备用；② 见下一行 |
+| QRC 解密失败（DES 输出非 zlib） | `BuildSchedule` 生成轮密钥时把 `BitR`（从 uint 高位取位）误写成 `BitL`，导致 uint 截断成 byte 后全为 0，轮密钥全 0 | 改为 `BitR`；与参考实现逐块对比首个 8 字节输出一致（`789C4D9A5BAF56D7`），真实响应解密成功（UUID 内容为 `<?xml ...><QrcInfos>...`） |
+| 网易云搜到「纯音乐，请欣赏」误当有效歌词 | 纯音乐占位歌词通过了打分（90 分） | `LyricsService` 增加占位词过滤（纯音乐请欣赏 / 没有填词的纯音乐 / 请您欣赏等），命中后继续尝试下一来源或下一候选 |
+| 在线探针结果确认 | — | QQ「夜に駆ける」QRC：69 行 / 724 字 / 197 个 Ruby 片段 / 66 行翻译与罗马音；KRC、网易云均正常 |
+| 列表双击不触发播放 | 自定义 `ListBoxItem` 模板下 `ListBox.MouseDoubleClick` 未触发（子元素处理了首次按下） | 两个列表页改为 `PreviewMouseLeftButtonDown` 判断 `e.ClickCount == 2`，沿视觉树找 `TrackRowViewModel` 后播放 |
+| 点击侧边栏播放列表项不切换页面、列表项无法选中 | 自定义 `ListBoxItem` 样式里设置了 `Focusable="False"`，WPF 的 `ListBoxItem` 在 `Focus()` 失败时不执行鼠标选中（点击事件被标记 Handled 但 `SelectedIndex` 仍为 -1，且 `SelectionChanged` 不触发） | 两个列表项样式去掉 `Focusable="False"`，改为 `FocusVisualStyle="{x:Null}"` 隐藏焦点框；侧边栏选中、列表选中与右键菜单恢复正常 |
+| 空状态封面下方出现小圆点 | `LyricsBadge` 文本为空时仍保留 padding 渲染成小胶囊 | 文本为空时折叠徽标 |
+| `ToggleSwitch` / `MessageBox` 编译错误 | XAML 需 `ui:` 前缀；`using Wpf.Ui.Controls` 与 `System.Windows.MessageBox` 冲突 | 加前缀；改用别名 `WindowBackdropType`，主题枚举 `SystemTheme.Light` 映射到 `ApplicationTheme` |
+| SMTC 封面为空（GSMTC 探测 `Thumbnail=False`） | `DisplayUpdater.Thumbnail` 用 `file://` URI 的 `RandomAccessStreamReference.CreateFromUri` 未被接受 | 改从内存流创建：`InMemoryRandomAccessStream` + `DataWriter` 写入封面字节 → `CreateFromStream`；探测确认 `thumb=True` |
+| 合成媒体键 `keybd_event(0xB3)` 未驱动播放 | 注入的按键不走外壳的 SMTC 路由，无法模拟真实硬件媒体键 | 保留 SMTC `CommandManager` 标准通路；另外在 `MainWindow` / `MiniWindow` 的 `PreviewKeyDown` 处理 `Key.MediaPlayPause / MediaNextTrack / MediaPreviousTrack / MediaStop` 作为前台兜底 |
+| 首次启动偶发直接显示设置页 | 后续日志未复现（疑为旧构建产物残留）；清理调试日志后多次启动均为「正在播放」 | 持续观察 |
+
+## 5. 验证记录
+
+- `dotnet test`：**40 / 40 通过**（约 6–10 秒，含 ClassLinkReporter 的 HTTP 集成测试约 5 秒心跳等待）。
+- 在线探针（真实网络）：
+  - QQ `夜に駆ける`：score 125，QRC，69 行 / 197 Ruby / 66 翻译 / 66 罗马音；`晴天`：QRC 63 行；`アイドル`、`Lemon`、`群青` 同样 QRC + Ruby。
+  - 酷狗：`夜に駆ける` KRC 69 行 / 65 翻译 / 69 罗马音；`Lemon`、`群青` 正常。
+  - 网易云：LRC + 翻译正常。
+- 界面实测（Win32 模拟鼠标键盘 + 截屏检查）：
+  - 深色 / 浅色主题下「正在播放」「音乐库」「设置」渲染正常；Noto Sans SC / JP 字体生效，Noto Sans JP 行带 Ruby 注音（如 沈→しず、溶→と、寂→さび、目→め）。
+  - 双击列表行播放；主界面歌词随进度高亮并居中滚动；暂停 / 播放按钮、进度条、音量条正常。
+  - 小窗（`Ctrl+M`）：封面、曲名、歌手、Ruby 歌词 + 翻译、进度 00:59/04:21；点击「下一首」切到下一曲；双击小窗返回主窗口并恢复主窗口。
+  - 新建播放列表：侧边栏出现「新建播放列表」并自动打开空列表页；「添加曲目」对话框勾选 3 首后添加成功（Toast「已添加 3 首曲目到播放列表」，列表显示序号 / 封面缩略图 / 当前曲目指示）；
+  - 播放列表封面：点击封面弹出「选择图片… / 使用列表内曲目的封面… / 恢复默认封面」；通过封面曲目选择对话框选中「晴天」后，页头与侧边栏的播放列表封面同步变为该曲目的橙色封面，Toast 提示成功；`playlists.json` 中 `Cover = { Mode: "Track", TrackId: 3ff22542… }`、`TrackIds` 三项持久化正确；`stats.json` 记录播放次数与权重衰减（1.0 → 0.55 → 0.3025 → 0.166）。
+- ClassLink 端到端（Python 模拟服务端，`127.0.0.1:38999`，Bearer `testtoken`）：
+  - 收到 `/v1/state` 5 次（初始空状态 → 加载中/就绪切换、切曲），`stateRevision` 1→5，`trackRevision` 1→3；
+  - 歌词就绪状态：`夜に駆ける` → `ready/qrc/qqmusic`，69 行、197 个带 Ruby 的 word、66 行翻译；`晴天` → 63 行；
+  - `/v1/cover` 3 次（track 切换后按 `coverRequired=true` 重传），查询参数完整（revision、trackKey、hash、instanceId、startedAtUnixMs、protocolVersion=1），Content-Type `image/png`；
+  - `/v1/anchor` 19 次，`sequence` 1→19 连续；`/v1/heartbeat` 3 次；全部请求 `Authorization: Bearer testtoken` 通过校验。
+  - 示例 Ruby：`沈` → `しず`、`溶` → `と`；示例翻译：「像是沉溺溶化一般」。
+- SMTC（外部 `Windows.Media.Control` GSMTC 探针读取本机会话）：
+  - 会话列表出现 `MiniLrcMusicPlayer.exe`：`title=夜に駆ける`、`artist=YOASOBI`、`album=THE BOOK`、`end=00:04:21.067`、`thumb=True`；播放后 `status=Playing` 且 `pos` 持续推进（00:07.3 → 00:14.3）。
+
+## 6. 设计取舍与约定
+
+- 播放引擎选 WinRT `MediaPlayer` 而非 NAudio：SMTC 与媒体键开箱即用，解码交给系统媒体基础；代价是未公开逐帧位置回调，用 50ms UI 轮询 `PlaybackSession.Position` 足够歌词高亮。
+- 随机模式区分「洗牌（伪随机）」与「权重（伪真随机）」：后者用加权无放回抽样（每轮不放回，轮内不重复）+ 权重衰减（×0.55，下限 0.05；提前切歌 ×0.7；全员低于 0.10 时 ×4 放大，上限 1.0），既保证每首都会轮到，又让常听 / 刚听过的曲目后出现。
+- 播放模式增加「单曲循环」；顺序播放到末尾后停止并提示，列表循环回到第一首。
+- `上一首`：播放超过 3 秒先回到本曲开头；否则按模式取上一首（随机模式按历史栈回退）。
+- 主窗口隐藏进入小窗，小窗关闭 / 双击 / Alt+F4 均拦截为「返回主窗口」；应用仅在主窗口真正关闭时退出并落盘窗口位置。
+- 在线歌词只接受「能解析出非空行且非纯音乐占位」的结果；本地标签 / 同名文件解析失败也会继续向下一级回落。
+- Ruby 是「行文本上的 UTF-16 锚点（BaseStart/BaseLength/Reading）」，与解析器解耦；界面按行语言选择字体，ClassLink 上报时再分配回逐字 word。
+
+## 7. 后续可做
+
+- AMLL / TTML 歌词源与解析（逐字 + 背景人声 + 对唱），以及制作人员 / 版权行清理开关（参考 MediaIsland 的清理规则）。
+- 歌词候选手工切换与「固定歌词」；歌词右键「重新搜索」。
+- 播放队列面板、跨曲目搜索、拖放文件到窗口添加到音乐库、托盘图标。
+- 播放列表拖拽排序、批量选择曲目。
+- 设置中的来源顺序可视化上移 / 下移。
+- 安装包（MSIX / Inno Setup）与开机自启；SMTC 缩略图使用当前曲目封面缓存的彩色主色做强调色。

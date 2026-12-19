@@ -1,0 +1,151 @@
+<UserControl x:Class="MiniLrcMusicPlayer.Views.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,6,0">
+        <StackPanel Margin="28,18,22,24" MaxWidth="860" HorizontalAlignment="Left">
+            <TextBlock Text="设置" Style="{StaticResource PageTitleStyle}" Margin="0,0,0,16" />
+
+            <!-- 外观 -->
+            <Border Style="{StaticResource SectionCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="外观" Style="{StaticResource SectionTitleStyle}" />
+                    <Grid Margin="0,0,0,4">
+                        <StackPanel>
+                            <TextBlock Text="主题" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="跟随系统会随 Windows 的深色 / 浅色模式自动切换" Style="{StaticResource SecondaryTextStyle}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <ComboBox Width="150" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  ItemsSource="{Binding ThemeOptions}" SelectedIndex="{Binding ThemeIndex, Mode=TwoWay}" />
+                    </Grid>
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" Margin="0,10,0,0" TextWrapping="Wrap"
+                               Text="界面与歌词字体：Noto Sans SC（中文） / Noto Sans JP（日文行与注音）随应用一同分发，无需在系统安装。" />
+                </StackPanel>
+            </Border>
+
+            <!-- 歌词 -->
+            <Border Style="{StaticResource SectionCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="歌词" Style="{StaticResource SectionTitleStyle}" />
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" Margin="0,0,0,12" TextWrapping="Wrap"
+                               Text="获取优先级：音频文件内嵌标签 → 同名 LRC / QRC / KRC 文件 → 在线歌词（带本地缓存）。都获取不到时不显示歌词。" />
+
+                    <Grid Margin="0,0,0,6">
+                        <StackPanel>
+                            <TextBlock Text="启用在线歌词搜索" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="QQ 音乐（优先 QRC 逐字，失败回退 LRC）· 酷狗音乐（KRC）· 网易云音乐（LRC）" Style="{StaticResource SecondaryTextStyle}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ui:ToggleSwitch HorizontalAlignment="Right" VerticalAlignment="Center"
+                                      IsChecked="{Binding OnlineLyricsEnabled, Mode=TwoWay}" />
+                    </Grid>
+
+                    <StackPanel Margin="0,8,0,0">
+                        <CheckBox Content="QQ 音乐" IsChecked="{Binding QqMusicEnabled, Mode=TwoWay}" Margin="0,4" />
+                        <CheckBox Content="酷狗音乐" IsChecked="{Binding KugouEnabled, Mode=TwoWay}" Margin="0,4" />
+                        <CheckBox Content="网易云音乐" IsChecked="{Binding NeteaseEnabled, Mode=TwoWay}" Margin="0,4" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                        <TextBlock Text="当前来源顺序：" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center" />
+                        <ItemsControl ItemsSource="{Binding ProviderOrderDisplay}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding}" Style="{StaticResource SecondaryTextStyle}" />
+                                        <TextBlock Text="  →  " Style="{StaticResource SecondaryTextStyle}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <Grid Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="显示振假名（Ruby）注音" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="在线 QRC / KRC 歌词带有 [kana] 注音时，在汉字上方以小字显示假名读音" Style="{StaticResource SecondaryTextStyle}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ui:ToggleSwitch HorizontalAlignment="Right" VerticalAlignment="Center" IsChecked="{Binding ShowRuby, Mode=TwoWay}" />
+                    </Grid>
+
+                    <Grid Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="歌词偏移（毫秒）" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="正值让歌词提前显示，负值延后；仅影响本机显示与 ClassLink 的 lyricOffsetMs" Style="{StaticResource SecondaryTextStyle}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ui:TextBox Width="110" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Text="{Binding LyricOffsetText, UpdateSourceTrigger=LostFocus}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- ClassLink -->
+            <Border Style="{StaticResource SectionCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="ClassLink（ClassIsland 插件）" Style="{StaticResource SectionTitleStyle}" />
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" Margin="0,0,0,12" TextWrapping="Wrap"
+                               Text="把当前曲目、封面、歌词（逐字 / 翻译 / 注音）与播放进度推送到本机的 ClassLink for ClassIsland 插件，由 ClassIsland 主界面组件显示。" />
+
+                    <Grid Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="启用 ClassLink 上报" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="默认连接 127.0.0.1:38973，播放中每秒发送一次进度锚点，每 5 秒发送心跳" Style="{StaticResource SecondaryTextStyle}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ui:ToggleSwitch HorizontalAlignment="Right" VerticalAlignment="Center" IsChecked="{Binding ClassLinkEnabled, Mode=TwoWay}" />
+                    </Grid>
+
+                    <Grid Margin="0,6,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="120" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="主机" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,0,4" />
+                            <ui:TextBox Text="{Binding ClassLinkHost, UpdateSourceTrigger=LostFocus}" PlaceholderText="127.0.0.1" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="端口" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,0,4" />
+                            <ui:TextBox Text="{Binding ClassLinkPortText, UpdateSourceTrigger=LostFocus}" PlaceholderText="38973" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="连接令牌" Style="{StaticResource SecondaryTextStyle}" Margin="0,12,0,4" />
+                    <ui:PasswordBox Password="{Binding ClassLinkToken, UpdateSourceTrigger=PropertyChanged}" RevealButtonEnabled="True"
+                                    PlaceholderText="在 ClassIsland 的 ClassLink 插件设置页生成并粘贴令牌" />
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" Margin="0,6,0,0" TextWrapping="Wrap"
+                               Text="所有请求都带 Authorization: Bearer 令牌；令牌错误或插件未启用时会在下方显示连接状态。" />
+
+                    <Border CornerRadius="6" Background="{DynamicResource SubtleFillColorSecondaryBrush}" Padding="12,8" Margin="0,12,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ArrowSync24" FontSize="15" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding ClassLinkStatus}" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- 关于 -->
+            <Border Style="{StaticResource SectionCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="关于 MiniLrcMusicPlayer" Style="{StaticResource SectionTitleStyle}" />
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" LineHeight="19"
+                               Text="本地音频播放器 · C# / .NET 10 · WPF + WPF-UI（Fluent Design）· Noto Sans SC / JP · Windows SMTC 与硬件媒体键 · ClassLink 协议 · 逐行 / 逐字歌词与 Ruby 注音。" />
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" Margin="0,8,0,0" TextWrapping="Wrap">
+                        <Run Text="项目主页：" />
+                        <Hyperlink NavigateUri="https://github.com/uu123bb/MiniLrcMusicPlayer" RequestNavigate="Hyperlink_RequestNavigate">
+                            github.com/uu123bb/MiniLrcMusicPlayer
+                        </Hyperlink>
+                    </TextBlock>
+                    <TextBlock Style="{StaticResource SecondaryTextStyle}" Margin="0,8,0,0" TextWrapping="Wrap"
+                               Text="在线歌词来源：QQ 音乐 / 酷狗音乐 / 网易云音乐（仅用于获取与当前播放曲目匹配的歌词，歌词版权归原权利人所有）。" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
